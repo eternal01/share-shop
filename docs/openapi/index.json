@@ -1,0 +1,76 @@
+{
+  "version": "1.0.0",
+  "generated_at": "2026-06-11T04:36:24Z",
+  "services": [
+{
+    "name": "auth-service",
+    "file": "auth-service.json",
+    "title": "services/auth-service/api/proto/v1/auth-service.proto",
+    "version": "version not set",
+    "path_count": 3,
+    "path_prefixes": [
+        "/api"
+    ]
+},
+{
+    "name": "user-service",
+    "file": "user-service.json",
+    "title": "services/user-service/api/proto/v1/user-service.proto",
+    "version": "version not set",
+    "path_count": 3,
+    "path_prefixes": [
+        "/api"
+    ]
+},
+{
+    "name": "product-service",
+    "file": "product-service.json",
+    "title": "services/product-service/api/proto/v1/product-service.proto",
+    "version": "version not set",
+    "path_count": 4,
+    "path_prefixes": [
+        "/api"
+    ]
+},
+{
+    "name": "order-service",
+    "file": "order-service.json",
+    "title": "services/order-service/api/proto/v1/order-service.proto",
+    "version": "version not set",
+    "path_count": 3,
+    "path_prefixes": [
+        "/api"
+    ]
+},
+{
+    "name": "share-service",
+    "file": "share-service.json",
+    "title": "services/share-service/api/proto/v1/share-service.proto",
+    "version": "version not set",
+    "path_count": 2,
+    "path_prefixes": [
+        "/api"
+    ]
+},
+{
+    "name": "marketing-service",
+    "file": "marketing-service.json",
+    "title": "services/marketing-service/api/proto/v1/marketing-service.proto",
+    "version": "version not set",
+    "path_count": 1,
+    "path_prefixes": [
+        "/api"
+    ]
+},
+{
+    "name": "gateway-service",
+    "file": "gateway-service.json",
+    "title": "services/gateway-service/api/proto/v1/gateway-service.proto",
+    "version": "version not set",
+    "path_count": 1,
+    "path_prefixes": [
+        "/api"
+    ]
+}
+  ]
+}

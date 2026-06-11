@@ -1,0 +1,171 @@
+# share-shop CI：一条流水线跑完 wire → gofmt → vet → build → test。
+#
+# 阶段 4-5：在原有 "go vet / build / test" 上加：
+#   - wire 真生成（确保 wire_gen.go 与 wire.go 同步，回归 audit.md 4.1-2）
+#   - gofmt -l （零警告；不一致就 fail）
+#   - 拆出 "diff check" 步骤：跑完 wire 后必须有 git diff，没有才能继续
+#   - 缓存 go 模块 + mise 安装的 protoc
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: backend (wire + format + vet + build + test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      # 阶段 4-5：所有 Go 命令走同一目录，避免跨 service 路径漂移
+      GOWORK: ""
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+
+      - name: setup go
+        uses: actions/setup-go@v5
+        with:
+          # 与仓库根 mise.toml 声明的 go 版本对齐
+          go-version: "1.26.4"
+          cache-dependency-path: backend/go.sum
+
+      - name: cache protoc tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/bin/protoc-gen-go
+            ~/go/bin/protoc-gen-go-grpc
+            ~/go/bin/protoc-gen-go-http
+            ~/go/bin/wire
+          key: share-shop-protoc-${{ runner.os }}-${{ hashFiles('backend/go.mod') }}
+
+      - name: install protoc tools
+        run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
+          go install github.com/go-kratos/kratos/cmd/protoc-gen-go-http@latest
+          go install github.com/google/wire/cmd/wire@latest
+
+      - name: download modules
+        run: go mod download
+
+      # --- 阶段 4-5：wire 真生成（确保 wire_gen.go 同步） ---
+      - name: wire generate
+        # 每个服务独立跑 wire；命令退出非 0 即 fail。
+        # 注意：跑 wire 会改写 wire_gen.go，由下一步 diff check 校验。
+        run: |
+          set -e
+          for svc in auth-service user-service product-service order-service share-service marketing-service gateway-service; do
+            echo "::group::wire $svc"
+            wire ./services/$svc/cmd
+            echo "::endgroup::"
+          done
+
+      - name: wire diff check
+        # wire 改写完 wire_gen.go 后必须无变更，否则说明仓库里 wire_gen.go 脱节了
+        run: |
+          if ! git diff --exit-code -- '**/wire_gen.go'; then
+            echo "::error::wire_gen.go 与 wire.go 不同步，请本地跑 wire 后提交。"
+            exit 1
+          fi
+
+      # --- 阶段 4-5：go fmt 校验 ---
+      - name: gofmt check
+        run: |
+          # gofmt -l 列出所有需要 gofmt 的文件（空输出 = 全部已格式化）
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::以下文件需要 gofmt："
+            echo "$unformatted"
+            exit 1
+          fi
+
+      # --- 既有：vet / build / test ---
+      - name: go vet
+        run: go vet ./...
+
+      - name: go build
+        run: go build ./...
+
+      - name: go test
+        run: go test -count=1 ./...
+
+      # --- 阶段 5-3：业务错误码统一 lint ---
+      - name: lint errors
+        run: make lint-errors
+
+      - name: tidy verify
+        # 校验 go.mod / go.sum 与源码一致（防止本地未跑 go mod tidy）
+        run: |
+          go mod tidy
+          if ! git diff --exit-code -- go.mod go.sum; then
+            echo "::error::go.mod / go.sum 与源码不同步，请本地跑 go mod tidy 后提交。"
+            exit 1
+          fi
+
+      # --- 阶段 4-6：buf lint（可选）+ OpenAPI 导出校验 ---
+      - name: install buf (optional)
+        # 如果本地无 buf 也不阻塞 CI；只在有 buf 时跑 lint。
+        run: |
+          if ! command -v buf >/dev/null 2>&1; then
+            echo "::warning::buf 未安装，跳过 proto 静态 lint；如需开启请装 bufbuild/buf 后重跑。"
+          fi
+        continue-on-error: true
+
+      - name: buf lint
+        run: |
+          if command -v buf >/dev/null 2>&1; then
+            buf lint
+          else
+            echo "skip buf lint (not installed)"
+          fi
+
+      - name: openapi export
+        # 校验 *.proto 重生成的 OpenAPI 与已提交的 docs/openapi/*.json 一致。
+        # 失败时提示开发者本地跑 make openapi 后提交。
+        run: |
+          go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2@latest
+          make openapi
+          if ! git diff --exit-code -- ../docs/openapi/; then
+            echo "::error::OpenAPI 与源码不同步，请本地跑 make openapi 后提交 docs/openapi/。"
+            exit 1
+          fi
+
+      # --- 阶段 5-5：OpenAPI 聚合索引校验 ---
+      - name: openapi index json valid
+        run: |
+          python3 -c "import json; json.load(open('../docs/openapi/index.json'))"
+          echo "openapi/index.json valid JSON"
+
+      - name: openapi index covers 7 services
+        run: |
+          count=$(python3 -c "import json; d=json.load(open('../docs/openapi/index.json')); print(len(d['services']))")
+          if [ "$count" != "7" ]; then
+            echo "::error::openapi/index.json 应覆盖 7 个服务，当前 $count"
+            exit 1
+          fi
+
+      # --- 阶段 5-4：buf lint + breaking ---
+      - name: install buf
+        run: |
+          if ! command -v buf >/dev/null 2>&1; then
+            # CI 默认无 buf，用 go install 装
+            go install github.com/bufbuild/buf/cmd/buf@v1.34.0
+            echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: buf lint + breaking
+        run: make lint-buf
+
+      # --- 阶段 6-3：OpenAPI → TS 类型 codegen 校验 ---
+      # 与已提交的 frontend/shared/{api,client}.generated.ts 对比；
+      # 不一致说明 proto / OpenAPI 改了但没跑 make gen-frontend-types。
+      - name: gen frontend types check
+        run: make gen-frontend-types-check

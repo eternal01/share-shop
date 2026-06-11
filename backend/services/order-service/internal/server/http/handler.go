@@ -1,0 +1,161 @@
+// Package http 实现 order-service 的 HTTP server（基于 Kratos http 路由）。
+//
+// 阶段 3 批次 4：与 gRPC handler 共享同一 OrderUseCase。
+package http
+
+import (
+	"context"
+	"strconv"
+	"strings"
+
+	kratoshttp "github.com/go-kratos/kratos/v2/transport/http"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	v1 "share-shop/services/order-service/api/proto/v1"
+	"share-shop/services/order-service/internal/biz/entity"
+	"share-shop/services/order-service/internal/biz/usecase"
+)
+
+// OrderServiceHTTPHandler 实现 v1.OrderServiceHTTPServer 接口。
+type OrderServiceHTTPHandler struct {
+	uc usecase.OrderUseCase
+}
+
+func NewHTTPHandler(uc usecase.OrderUseCase) *OrderServiceHTTPHandler {
+	return &OrderServiceHTTPHandler{uc: uc}
+}
+
+func NewRegisterRoutes(handler *OrderServiceHTTPHandler) func(*kratoshttp.Server) {
+	return func(srv *kratoshttp.Server) {
+		if srv == nil {
+			return
+		}
+		v1.RegisterOrderServiceHTTPServer(srv, handler)
+	}
+}
+
+func (h *OrderServiceHTTPHandler) CreateOrder(ctx context.Context, req *v1.CreateOrderRequest) (*v1.OrderReply, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+	order := &entity.Order{
+		UserID:      req.UserId,
+		TotalAmount: req.TotalAmount,
+		PayAmount:   req.PayAmount,
+		ShareToken:  req.ShareToken,
+	}
+	items := make([]*entity.OrderItem, 0, len(req.Items))
+	for _, it := range req.Items {
+		items = append(items, &entity.OrderItem{
+			ProductID: it.ProductId,
+			Quantity:  int(it.Quantity),
+			UnitPrice: it.UnitPrice,
+		})
+	}
+	if err := h.uc.CreateOrder(ctx, order, items); err != nil {
+		return nil, toHTTPError(err)
+	}
+	return toOrderReplyHTTP(order, items), nil
+}
+
+func (h *OrderServiceHTTPHandler) GetOrder(ctx context.Context, req *v1.GetOrderRequest) (*v1.OrderReply, error) {
+	order, err := h.uc.GetOrder(ctx, req.GetId())
+	if err != nil {
+		return nil, toHTTPError(err)
+	}
+	if order == nil {
+		return nil, status.Error(codes.NotFound, "order not found")
+	}
+	items, _ := h.uc.GetOrderItems(ctx, order.ID)
+	return toOrderReplyHTTP(order, items), nil
+}
+
+func (h *OrderServiceHTTPHandler) ListOrders(ctx context.Context, req *v1.ListOrdersRequest) (*v1.ListOrdersReply, error) {
+	offset := int(req.GetPage()) * int(req.GetPageSize())
+	orders, err := h.uc.ListOrdersByUser(ctx, req.GetUserId(), offset, int(req.GetPageSize()))
+	if err != nil {
+		return nil, toHTTPError(err)
+	}
+	reply := &v1.ListOrdersReply{Total: int64(len(orders))}
+	for _, o := range orders {
+		reply.Orders = append(reply.Orders, toOrderReplyHTTP(o, nil))
+	}
+	return reply, nil
+}
+
+func (h *OrderServiceHTTPHandler) CancelOrder(ctx context.Context, req *v1.CancelOrderRequest) (*v1.OrderReply, error) {
+	if err := h.uc.CancelOrder(ctx, req.GetId()); err != nil {
+		return nil, toHTTPError(err)
+	}
+	order, err := h.uc.GetOrder(ctx, req.GetId())
+	if err != nil {
+		return nil, toHTTPError(err)
+	}
+	items, _ := h.uc.GetOrderItems(ctx, order.ID)
+	return toOrderReplyHTTP(order, items), nil
+}
+
+// MarkPaid 阶段 4-7：与 gRPC handler 共享 usecase.MarkPaid。
+func (h *OrderServiceHTTPHandler) MarkPaid(ctx context.Context, req *v1.MarkPaidRequest) (*v1.OrderReply, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+	if err := h.uc.MarkPaid(ctx, req.GetId()); err != nil {
+		return nil, toHTTPError(err)
+	}
+	order, err := h.uc.GetOrder(ctx, req.GetId())
+	if err != nil {
+		return nil, toHTTPError(err)
+	}
+	items, _ := h.uc.GetOrderItems(ctx, order.ID)
+	return toOrderReplyHTTP(order, items), nil
+}
+
+// PaymentCallback 阶段 4-7：与 gRPC handler 共享 usecase.PaymentCallback。
+func (h *OrderServiceHTTPHandler) PaymentCallback(ctx context.Context, req *v1.PaymentCallbackRequest) (*v1.PaymentCallbackReply, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+	id, parseErr := strconv.ParseInt(strings.TrimSpace(req.GetOrderNo()), 10, 64)
+	if parseErr != nil {
+		return &v1.PaymentCallbackReply{Accepted: false, Reason: "invalid order_no"}, nil
+	}
+	accepted, reason, err := h.uc.PaymentCallback(ctx, usecase.PaymentCallbackPayload{
+		Provider:   req.GetProvider(),
+		OrderID:    id,
+		PaymentRef: req.GetPaymentRef(),
+		Amount:     req.GetAmount(),
+		PaidAt:     req.GetPaidAt(),
+		Status:     req.GetStatus(),
+		Signature:  req.GetSignature(),
+	})
+	if err != nil && !accepted {
+		return nil, toHTTPError(err)
+	}
+	return &v1.PaymentCallbackReply{Accepted: accepted, Reason: reason}, nil
+}
+
+func toOrderReplyHTTP(o *entity.Order, items []*entity.OrderItem) *v1.OrderReply {
+	if o == nil {
+		return &v1.OrderReply{}
+	}
+	reply := &v1.OrderReply{
+		Id:          o.ID,
+		UserId:      o.UserID,
+		Status:      o.Status,
+		TotalAmount: o.TotalAmount,
+		PayAmount:   o.PayAmount,
+		ShareToken:  o.ShareToken,
+		CreatedAt:   o.CreatedAt,
+		UpdatedAt:   o.UpdatedAt,
+	}
+	for _, it := range items {
+		reply.Items = append(reply.Items, &v1.OrderItem{
+			ProductId: it.ProductID,
+			Quantity:  int32(it.Quantity),
+			UnitPrice: it.UnitPrice,
+		})
+	}
+	return reply
+}

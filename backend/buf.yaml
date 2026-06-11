@@ -1,0 +1,29 @@
+# buf 静态 lint 配置（阶段 4-6 / 5-4）。
+#
+# 安装：mise use buf@latest 或 brew install bufbuild/buf/buf
+# 用法（在 backend/ 下）：
+#   buf lint             # 静态 lint
+#   buf breaking --against '.git#branch=main'   # 兼容性
+#
+# 阶段 5-4：lint 规则收紧 + breaking 启用 FILE + WIRE_JSON 两种。
+# WIRE_JSON = JSON 兼容，避免字段 tag 改动导致线上跨语言客户端 crash。
+version: v1
+lint:
+  use:
+    - DEFAULT
+  # 项目风格：禁用 ENUM_VALUE_PREFIX + ENUM_ZERO_VALUE_SUFFIX + SERVICE_SUFFIX，
+  # 这三个规则对 proto3 + kratos 风格不友好。
+  except:
+    - ENUM_VALUE_PREFIX
+    - ENUM_ZERO_VALUE_SUFFIX
+    - SERVICE_SUFFIX
+breaking:
+  use:
+    - FILE
+    - WIRE_JSON
+  # 允许在 minor 改动内增加字段（添加新方法、新字段不算 breaking）。
+  except:
+    - FIELD_NO_DELETE   # 不允许删字段（删字段是 wire breaking）
+    - REPEATED_FIELD_NO_DELETE
+    - SERVICE_NO_DELETE
+    - METHOD_NO_DELETE

@@ -1,0 +1,34 @@
+app:
+  name: share-service
+  version: v0.1.0
+server:
+  grpc:
+    network: tcp
+    address: 0.0.0.0:0
+  http:
+    network: tcp
+    address: 0.0.0.0:0
+persistence:
+  sql_dir: configs/sql
+  db:
+    driver: mysql
+    dsn: "root:password@tcp(mysql:3306)/share_shop?charset=utf8mb4&parseTime=True&loc=Local"
+    max_open_conns: 25
+    max_idle_conns: 25
+    conn_max_lifetime: 30m
+    log_level_string: silent
+redis:
+  addr: redis:6379
+  db: 0
+kafka:
+  brokers:
+    - kafka:9092
+  consumer_group: "share-shop-share-service"
+
+# 阶段 4-1：可观测性配置
+observability:
+  log_level: info
+  trace_enabled: false
+  metrics_addr: ""
+  health_addr: ""
+  health_enabled: true

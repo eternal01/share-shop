@@ -1,0 +1,43 @@
+app:
+  name: order-service
+  version: v0.1.0
+server:
+  grpc:
+    network: tcp
+    address: 0.0.0.0:0
+  http:
+    network: tcp
+    address: 0.0.0.0:0
+persistence:
+  sql_dir: configs/sql
+  db:
+    driver: mysql
+    dsn: "root:password@tcp(mysql:3306)/share_shop?charset=utf8mb4&parseTime=True&loc=Local"
+    max_open_conns: 25
+    max_idle_conns: 25
+    conn_max_lifetime: 30m
+    log_level_string: silent
+redis:
+  addr: redis:6379
+  db: 0
+kafka:
+  brokers:
+    - kafka:9092
+  consumer_group: "share-shop-order-service"
+clients:
+  # 阶段 3 批次 4：order → product 跨服务 gRPC 地址；dev 留空走 fallback。
+  product: ""
+
+# 阶段 4-7：支付回调验签 secret。
+# secret 留空表示 dev 模式（不校验签名，仅做格式校验）。
+# 生产必须通过环境变量 / Secret 注入，不入 Git。
+payment:
+  callback_secret: ""
+
+# 阶段 4-1：可观测性配置
+observability:
+  log_level: info
+  trace_enabled: false
+  metrics_addr: ""
+  health_addr: ""
+  health_enabled: true

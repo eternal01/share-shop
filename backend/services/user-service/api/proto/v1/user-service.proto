@@ -1,0 +1,106 @@
+syntax = "proto3";
+package v1;
+
+import "google/api/annotations.proto";
+
+option go_package = "share-shop/services/user-service/api/proto/v1";
+
+service UserService {
+  rpc CreateUser (CreateUserRequest) returns (UserReply) {
+    option (google.api.http) = {
+      post: "/api/v1/users"
+      body: "*"
+    };
+  }
+  rpc GetUser (GetUserRequest) returns (UserReply) {
+    option (google.api.http) = {
+      get: "/api/v1/users/{id}"
+    };
+  }
+  rpc UpdateUser (UpdateUserRequest) returns (UserReply) {
+    option (google.api.http) = {
+      put: "/api/v1/users/{id}"
+      body: "*"
+    };
+  }
+  rpc DeleteUser (DeleteUserRequest) returns (DeleteReply) {
+    option (google.api.http) = {
+      delete: "/api/v1/users/{id}"
+    };
+  }
+  rpc ListUsers (ListUsersRequest) returns (ListUsersReply) {
+    option (google.api.http) = {
+      get: "/api/v1/users"
+    };
+  }
+  rpc GetDistribution (GetDistributionRequest) returns (DistributionReply) {
+    option (google.api.http) = {
+      get: "/api/v1/users/{id}/distribution"
+    };
+  }
+}
+
+message CreateUserRequest {
+  string openid = 1;
+  string mobile = 2;
+  string nickname = 3;
+  int64 parent_id = 4;
+}
+
+message GetUserRequest {
+  int64 id = 1;
+}
+
+message UpdateUserRequest {
+  int64 id = 1;
+  string mobile = 2;
+  string nickname = 3;
+  int64 parent_id = 4;
+}
+
+message DeleteUserRequest {
+  int64 id = 1;
+}
+
+message ListUsersRequest {
+  int32 page = 1;
+  int32 page_size = 2;
+  string keyword = 3;
+}
+
+message GetDistributionRequest {
+  // 与 URL /api/v1/users/{id}/distribution 的 {id} 对齐
+  int64 id = 1;
+}
+
+message UserReply {
+  int64 id = 1;
+  string openid = 2;
+  string mobile = 3;
+  string nickname = 4;
+  int32 level = 5;
+  int64 parent_id = 6;
+  int64 created_at = 7;
+  int64 updated_at = 8;
+}
+
+message DistributionReply {
+  int64 user_id = 1;
+  repeated DistributionNode nodes = 2;
+}
+
+message DistributionNode {
+  int64 user_id = 1;
+  string nickname = 2;
+  int32 level = 3;
+  int64 commission = 4;
+}
+
+message ListUsersReply {
+  repeated UserReply users = 1;
+  int64 total = 2;
+}
+
+message DeleteReply {
+  bool success = 1;
+}

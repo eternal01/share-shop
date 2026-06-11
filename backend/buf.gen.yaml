@@ -1,0 +1,31 @@
+# buf 代码生成配置（阶段 4-6）。
+#
+# 用法（在 backend/ 下）：
+#   buf generate services/auth-service  # 单服务
+#   buf generate                        # 全量
+#
+# 生成 Go pb + gRPC + kratos HTTP + OpenAPI v2（JSON）。
+# OpenAPI 输出到 docs/openapi/<service>.json，前端可直接用。
+
+version: v1
+managed:
+  enabled: true
+  go_package_prefix:
+    default: share-shop/services
+
+plugins:
+  # 位置参数：相对 backend/
+  - name: go
+    out: .
+    opt:
+      - module=share-shop
+  - name: go-grpc
+    out: .
+    opt:
+      - module=share-shop
+  - name: go-http
+    out: .
+    opt:
+      - module=share-shop
+  - name: openapiv2
+    out: ../docs/openapi

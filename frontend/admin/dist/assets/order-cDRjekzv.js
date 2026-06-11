@@ -1,0 +1,1 @@
+import{n as e}from"./index-CrxVUH0S.js";const o={list(r){return e.get("/api/v1/orders",{params:r})},get(r){return e.get(`/api/v1/orders/${r}`)},create(r){return e.post("/api/v1/orders",r)},cancel(r){return e.post(`/api/v1/orders/${r}/cancel`,{})}};export{o};

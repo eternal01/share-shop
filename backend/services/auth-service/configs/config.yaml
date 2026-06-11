@@ -1,0 +1,45 @@
+app:
+  name: auth-service
+  version: v0.1.0
+server:
+  grpc:
+    network: tcp
+    address: 0.0.0.0:0
+  http:
+    network: tcp
+    address: 0.0.0.0:0
+persistence:
+  sql_dir: configs/sql
+  db:
+    driver: mysql
+    dsn: "root:password@tcp(mysql:3306)/share_shop?charset=utf8mb4&parseTime=True&loc=Local"
+    max_open_conns: 25
+    max_idle_conns: 25
+    conn_max_lifetime: 30m
+    log_level_string: silent
+redis:
+  addr: redis:6379
+  db: 0
+kafka:
+  brokers:
+    - kafka:9092
+  consumer_group: "share-shop-auth-service"
+# 阶段 3 批次 2 新增：JWT / 微信小程序配置
+jwt:
+  # 生产环境必须从 env / 配置中心注入；这里给一个 dev 默认值仅供本地起服
+  secret: "dev-jwt-secret-change-me-please-32bytes-min"
+  issuer: "auth-service"
+  ttl: "24h"
+wx:
+  # 留空时 WXClient 会跳过真 jscode2session 调用（dev 友好）
+  app_id: ""
+  app_secret: ""
+  endpoint: "https://api.weixin.qq.com/sns/jscode2session"
+
+# 阶段 4-1：可观测性配置
+observability:
+  log_level: info
+  trace_enabled: false
+  metrics_addr: ""
+  health_addr: ""
+  health_enabled: true

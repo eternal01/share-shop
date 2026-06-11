@@ -1,0 +1,22 @@
+# share-shop 服务通用 ConfigMap 模板。
+#
+# 实际值应在 prod 替换为 secret / 配置中心（阶段 4 范围内未做）。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: share-shop-config
+  namespace: share-shop
+data:
+  MYSQL_HOST: "mysql"
+  MYSQL_PORT: "3306"
+  REDIS_HOST: "redis"
+  REDIS_PORT: "6379"
+  KAFKA_BROKERS: "kafka:9092"
+  # 7 服务内部走 Cluster DNS：
+  AUTH_ADDR:     "auth-service:9000"
+  USER_ADDR:     "user-service:9000"
+  PRODUCT_ADDR:  "product-service:9000"
+  ORDER_ADDR:    "order-service:9000"
+  SHARE_ADDR:    "share-service:9000"
+  MARKETING_ADDR: "marketing-service:9000"
+  GATEWAY_ADDR:  "gateway-service:9000"

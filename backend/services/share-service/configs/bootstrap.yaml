@@ -1,0 +1,10 @@
+app:
+  name: share-service
+  version: v0.1.0
+server:
+  grpc:
+    network: tcp
+    address: 0.0.0.0:0
+  http:
+    network: tcp
+    address: 0.0.0.0:0

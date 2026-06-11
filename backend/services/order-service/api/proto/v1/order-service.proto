@@ -1,0 +1,115 @@
+syntax = "proto3";
+package v1;
+
+import "google/api/annotations.proto";
+
+option go_package = "share-shop/services/order-service/api/proto/v1";
+
+service OrderService {
+  rpc CreateOrder (CreateOrderRequest) returns (OrderReply) {
+    option (google.api.http) = {
+      post: "/api/v1/orders"
+      body: "*"
+    };
+  }
+  rpc GetOrder (GetOrderRequest) returns (OrderReply) {
+    option (google.api.http) = {
+      get: "/api/v1/orders/{id}"
+    };
+  }
+  rpc ListOrders (ListOrdersRequest) returns (ListOrdersReply) {
+    option (google.api.http) = {
+      get: "/api/v1/orders"
+    };
+  }
+  rpc CancelOrder (CancelOrderRequest) returns (OrderReply) {
+    option (google.api.http) = {
+      post: "/api/v1/orders/{id}/cancel"
+      body: "*"
+    };
+  }
+  // 阶段 4-7：服务端主动 mark paid（管理后台 / 内部 RPC 调用）。
+  rpc MarkPaid (MarkPaidRequest) returns (OrderReply) {
+    option (google.api.http) = {
+      post: "/api/v1/orders/{id}/mark-paid"
+      body: "*"
+    };
+  }
+  // 阶段 4-7：真支付网关回调（微信 / 支付宝通用结构）。
+  // 真实生产应单独拆 /api/v1/payments/callback；本批次先把能力接到 order。
+  rpc PaymentCallback (PaymentCallbackRequest) returns (PaymentCallbackReply) {
+    option (google.api.http) = {
+      post: "/api/v1/orders/payment/callback"
+      body: "*"
+    };
+  }
+}
+
+message CreateOrderRequest {
+  int64 user_id = 1;
+  repeated OrderItem items = 2;
+  int64 total_amount = 3;
+  int64 pay_amount = 4;
+  string share_token = 5;
+}
+
+message OrderItem {
+  int64 product_id = 1;
+  int32 quantity = 2;
+  int64 unit_price = 3;
+}
+
+message GetOrderRequest {
+  int64 id = 1;
+}
+
+message ListOrdersRequest {
+  int64 user_id = 1;
+  int32 page = 2;
+  int32 page_size = 3;
+}
+
+message CancelOrderRequest {
+  int64 id = 1;
+}
+
+// 阶段 4-7：mark paid 用，stage==created → paid。
+message MarkPaidRequest {
+  int64 id = 1;
+  string payment_method = 2;  // wx / alipay / balance / mock
+  string payment_ref = 3;     // 支付方流水号
+}
+
+// 阶段 4-7：支付回调 envelope。
+// 真实环境：微信 / 支付宝用自家签名；本批次先用 sha256 共享 secret 校验。
+message PaymentCallbackRequest {
+  string provider = 1;        // "wx" / "alipay" / "mock"
+  string order_no = 2;        // 订单号（订单 id 的字符串形式）
+  string payment_ref = 3;     // 支付方流水号
+  int64  amount = 4;          // 支付金额（分）
+  int64  paid_at = 5;         // 支付时间戳（秒）
+  string status = 6;          // "success" / "fail"
+  string signature = 7;       // 回调签名（mock 模式下 = sha256(order_no|payment_ref|amount|secret)）
+}
+
+message PaymentCallbackReply {
+  bool   accepted = 1;
+  string reason = 2;          // 失败原因（accepted=false 时填充）
+}
+
+message OrderReply {
+  int64 id = 1;
+  int64 user_id = 2;
+  string status = 3;
+  int64 total_amount = 4;
+  int64 pay_amount = 5;
+  string share_token = 6;
+  int64 created_at = 7;
+  int64 updated_at = 8;
+  repeated OrderItem items = 9;
+}
+
+message ListOrdersReply {
+  repeated OrderReply orders = 1;
+  int64 total = 2;
+}

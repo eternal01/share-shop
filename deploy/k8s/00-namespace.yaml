@@ -1,0 +1,16 @@
+# 阶段 4-3：share-shop k8s 部署清单（最小可跑版本）。
+#
+# 约定：
+#   - 单一 namespace（share-shop）
+#   - 7 个微服务 → 7 个 Deployment + 7 个 Service
+#   - MySQL/Redis/Kafka 用 Bitnami Helm chart（不在本目录里写 Helm values）
+#   - 网关 (gateway-service) 用 ClusterIP + 1 个 Ingress 暴露给前端
+#
+# 用法：
+#   kubectl apply -f deploy/k8s/
+#   # 镜像需要先在集群可达（minikube / kind / 阿里云 ACR 等）
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: share-shop

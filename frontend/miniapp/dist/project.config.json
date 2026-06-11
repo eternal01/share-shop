@@ -1,0 +1,13 @@
+{
+  "miniprogramRoot": "./",
+  "projectname": "share-shop-miniapp",
+  "description": "Share Shop 小程序 (Taro 3)",
+  "appid": "touristappid",
+  "setting": {
+    "urlCheck": false,
+    "es6": false,
+    "postcss": false,
+    "minified": false
+  },
+  "compileType": "miniprogram"
+}

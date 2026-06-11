@@ -1,0 +1,46 @@
+app:
+  name: user-service
+  version: v0.1.0
+server:
+  grpc:
+    network: tcp
+    address: 0.0.0.0:0
+  http:
+    network: tcp
+    address: 0.0.0.0:0
+persistence:
+  sql_dir: configs/sql
+  db:
+    driver: mysql
+    dsn: "root:password@tcp(mysql:3306)/share_shop?charset=utf8mb4&parseTime=True&loc=Local"
+    max_open_conns: 25
+    max_idle_conns: 25
+    conn_max_lifetime: 30m
+    log_level_string: silent
+redis:
+  addr: redis:6379
+  db: 0
+kafka:
+  brokers:
+    - kafka:9092
+  consumer_group: "share-shop-user-service"
+
+# 阶段 4-1：可观测性配置
+observability:
+  log_level: info
+  trace_enabled: false
+  metrics_addr: ""
+  health_addr: ""
+  health_enabled: true
+
+# 阶段 7-1：服务间调用"服务账号"配置（dev 留空 = 不强制校验）
+service_account:
+  secret: ""
+  principal: ""
+  allowlist: []
+
+# 阶段 7-4：落库敏感字段的对称加密 key
+#  dev 留空 = 退化为 no-op（mobile 落明文）
+#  prod 必须从 Secret / 配置中心注入；不要落 Git
+cryptox:
+  key: ""

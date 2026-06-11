@@ -1,0 +1,140 @@
+/* go-admin 风格全局样式
+ *
+ * 特点：
+ *   - 数据表紧凑行（36px）
+ *   - Card 圆角 4px（不用 antd 默认 8px）
+ *   - 必填星号红色
+ *   - 内容区浅灰底（#f0f2f5）让白色 Card 浮起
+ *   - 整页字体 13px
+ */
+
+body {
+  font-size: 13px;
+  background: #f0f2f5;
+}
+
+/* 紧凑表格：行高 36px，单元格 padding 8/12 */
+.ant-table-wrapper .ant-table-tbody > tr > td {
+  padding: 8px 12px !important;
+}
+.ant-table-wrapper .ant-table-thead > tr > th {
+  padding: 10px 12px !important;
+  font-weight: 500;
+  background: #fafafa;
+  color: #1f1f1f;
+  font-size: 13px;
+}
+
+/* Card 收紧 */
+.ant-card {
+  border-radius: 4px;
+  border: 1px solid #f0f0f0;
+}
+.ant-card-head {
+  min-height: 44px;
+  padding: 0 16px;
+  font-weight: 500;
+  font-size: 14px;
+  border-bottom: 1px solid #f0f0f0;
+}
+.ant-card-body {
+  padding: 16px;
+}
+
+/* 必填星号红色（antd 默认就红色，这里更醒目） */
+.ant-form-item-required::before {
+  color: #ff4d4f;
+  margin-right: 4px;
+}
+
+/* 描述列表紧凑 */
+.ant-descriptions-small .ant-descriptions-item-label,
+.ant-descriptions-small .ant-descriptions-item-content {
+  padding: 8px 12px !important;
+  font-size: 13px;
+}
+
+/* 内容区背景留白 */
+.ant-layout-content {
+  background: #f0f2f5;
+}
+
+/* 表单行间距收紧 */
+.ant-form .ant-form-item {
+  margin-bottom: 16px;
+}
+
+/* 统计卡紧凑 */
+.goadmin-stat {
+  display: flex;
+  align-items: center;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid #f0f0f0;
+  border-radius: 4px;
+  transition: box-shadow 0.2s;
+}
+.goadmin-stat:hover {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+.goadmin-stat__icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  color: #fff;
+  margin-right: 16px;
+  flex-shrink: 0;
+}
+.goadmin-stat__meta {
+  flex: 1;
+  min-width: 0;
+}
+.goadmin-stat__label {
+  color: #999;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.goadmin-stat__value {
+  color: #1f1f1f;
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.goadmin-stat__extra {
+  color: #999;
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+/* 三色（蓝/绿/橙/红）icon 背景 */
+.goadmin-stat__icon--blue   { background: #1677ff; }
+.goadmin-stat__icon--green  { background: #52c41a; }
+.goadmin-stat__icon--orange { background: #fa8c16; }
+.goadmin-stat__icon--red    { background: #ff4d4f; }
+.goadmin-stat__icon--purple { background: #722ed1; }
+
+/* 头部品牌名 */
+.goadmin-brand {
+  height: 56px;
+  display: flex;
+  align-items: center;
+  padding: 0 20px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  color: #fff;
+  background: #002140;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.goadmin-brand__dot {
+  width: 8px;
+  height: 8px;
+  background: #1677ff;
+  border-radius: 50%;
+  margin-right: 10px;
+  box-shadow: 0 0 8px rgba(22, 119, 255, 0.6);
+}
