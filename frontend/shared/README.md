@@ -1,4 +1,4 @@
-# frontend/shared (阶段 6-3)
+# frontend/shared
 
 由 [backend/scripts/openapi-ts-codegen.py](../../backend/scripts/openapi-ts-codegen.py) 自动生成的 TypeScript 资源。**不要手改**。
 
@@ -38,7 +38,7 @@ make gen-frontend-types-check
 export * from '../../../shared/api.generated';
 ```
 
-阶段 6-3 的 hand-write 版（`frontend/admin/src/types/api.ts` 和 `frontend/miniapp/src/types/api.ts`）保留作为兜底，避免在 codegen 没跑过的情况下编译失败；后续阶段可以把它们直接 re-export `shared/api.generated.ts`。
+手写兜底版（`frontend/admin/src/types/api.ts` 和 `frontend/miniapp/src/types/api.ts`）保留作为兜底，避免在 codegen 没跑过的情况下编译失败；后续可以把它们直接 re-export `shared/api.generated.ts`。
 
 ### 客户端
 
@@ -79,5 +79,5 @@ Vite / Taro 里走 symlink 或 monorepo 都能跑，但需要额外的构建配�
 
 ## 后续
 
-- 阶段 7：把 admin / miniapp 改成从 `shared/api.generated.ts` 单一来源，删 hand-write 兜底。
+- 把 admin / miniapp 改成从 `shared/api.generated.ts` 单一来源，删 hand-write 兜底。
 - 加 axios / Taro 适配的 fetcher 工具类，避免每个项目自己再写一遍。

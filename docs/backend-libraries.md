@@ -14,10 +14,10 @@
 | [observability](#observability) | Prometheus 指标 + 中间件 | 含 HTTP/gRPC middleware |
 | [errs](#errs) | 统一错误构造器（`errs.UserNotFound` 等） | 前端能拿到稳定 `reason` 做 i18n |
 | [sqlloader](#sqlloader) | 从 `embed.FS` 加载 `*.sql` 并按版本执行 | 启动期轻量级迁移 |
-| [svcauth](#svcauth) | 服务账号 mTLS/HMAC 双向认证 | 阶段 7 |
-| [idempotency](#idempotency) | 写操作幂等键（Redis NX + 30s 等待） | 阶段 7 |
-| [audit](#audit) | 审计事件记录 + 上下文 actor 透传 | 阶段 7 |
-| [cryptox](#cryptox) | 敏感字段 AES-256-GCM 加密 | 阶段 7 |
+| [svcauth](#svcauth) | 服务账号 mTLS/HMAC 双向认证 |  |
+| [idempotency](#idempotency) | 写操作幂等键（Redis NX + 30s 等待） |  |
+| [audit](#audit) | 审计事件记录 + 上下文 actor 透传 |  |
+| [cryptox](#cryptox) | 敏感字段 AES-256-GCM 加密 |  |
 | [auth](#auth) | JWT 签发/校验（被 auth-service 用） | |
 
 ## bootstrap
@@ -139,7 +139,7 @@ err := loader.Run(ctx, gormDB) // 跑 migrations/*.sql
 
 ## svcauth
 
-服务账号 mTLS / HMAC 双向认证（阶段 7 引入）。**dev 模式 secret 留空 → 透明 no-op，不签发也不校验**。
+服务账号 mTLS / HMAC 双向认证。**dev 模式 secret 留空 → 透明 no-op，不签发也不校验**。
 
 ### Token 格式
 
@@ -191,7 +191,7 @@ conn, err := grpc.Dial(addr, grpc.WithUnaryInterceptor(
 
 ## idempotency
 
-写操作幂等键（阶段 7 引入）。防止用户重复点击导致重复下单 / 重复回调。
+写操作幂等键。防止用户重复点击导致重复下单 / 重复回调。
 
 ### 用法
 
@@ -220,7 +220,7 @@ httpSrv := http.NewServer(http.Middleware(idempotency.HTTPMiddleware(mgr)))
 
 ## audit
 
-审计事件（阶段 7 引入）。记录"谁在什么时间对什么资源做了什么"。
+审计事件。记录"谁在什么时间对什么资源做了什么"。
 
 ### Event 结构
 
@@ -267,7 +267,7 @@ dev 模式默认 `Writer = MemWriter`（仅打日志、不持久化）。prod �
 
 ## cryptox
 
-敏感字段 AES-256-GCM 加密（阶段 7 引入）。**dev 模式 key 留空 → no-op**，加密前后等价；prod 必须在配置中心注入 32-byte 随机 key。
+敏感字段 AES-256-GCM 加密。**dev 模式 key 留空 → no-op**，加密前后等价；prod 必须在配置中心注入 32-byte 随机 key。
 
 ### Box
 

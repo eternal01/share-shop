@@ -47,7 +47,7 @@ dev 模式的"透明 no-op"是为了本地起服务不踩坑；**任何通往 pr
 
 `pkg/audit.Recorder` 记录"谁在什么时间对什么资源做了什么"。详见 [backend-libraries.md#audit](backend-libraries.md#audit)。
 
-- 接入点：`product-service.CreateProduct` / `UpdateProduct` / `DeleteProduct`（在阶段 7-3 接入）。
+- 接入点：`product-service.CreateProduct` / `UpdateProduct` / `DeleteProduct`。
 - 上下文：上游中间件把 `x-jwt-user-id` 解析成 `audit.WithActor(ctx, "user:42")`。
 - dev 模式：`MemWriter`，事件打到日志。
 - prod 模式：换成 `KafkaWriter` → 审计中心 / SIEM。

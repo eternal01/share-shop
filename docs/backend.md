@@ -112,7 +112,7 @@ K8s liveness/readiness probe 直接指向这两个端点（见 `deploy/k8s/02-de
 
 ## 部署
 
-详见 [deployment.md](deployment.md) 与 [deploy/README.md](../deploy/README.md)。
+详见 [deployment.md](deployment.md)。
 
 ## 安全
 

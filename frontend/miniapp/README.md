@@ -122,7 +122,7 @@ export const AuthStore = {
 
 ## 已知限制
 
-- **没有原生 TabBar**：当前用 `Taro.navigateTo` 跳转。后续阶段可在 `app.config.ts` 加 `tabBar` 字段，把"首页 / 订单 / 个人中心"做成原生 tab。
+- **没有原生 TabBar**：当前用 `Taro.navigateTo` 跳转。后续可在 `app.config.ts` 加 `tabBar` 字段，把"首页 / 订单 / 个人中心"做成原生 tab。
 - **没有自定义导航栏**：依赖微信默认导航。
 - **钱包/流水 mock**：后端 user proto 暂无 wallet 字段，前端在 `wallet/index.tsx` 直接 mock 0。
 - **支付 mock**：`order-detail` 调支付时弹 toast 提示，不会跳真实收银台。
