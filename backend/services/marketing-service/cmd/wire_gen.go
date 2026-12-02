@@ -7,12 +7,12 @@
 package main
 
 import (
-	"github.com/go-kratos/kratos/v2"
 	"share-shop/pkg/bootstrap"
 	"share-shop/pkg/db"
 	"share-shop/pkg/redis"
 	"share-shop/services/marketing-service/internal/biz/usecase"
 	"share-shop/services/marketing-service/internal/data/cache"
+	"share-shop/services/marketing-service/internal/data/mq"
 	"share-shop/services/marketing-service/internal/data/persistence"
 	"share-shop/services/marketing-service/internal/server/grpc"
 	"share-shop/services/marketing-service/internal/server/http"
@@ -20,7 +20,7 @@ import (
 
 // Injectors from wire.go:
 
-func initializeApp() (*kratos.App, error) {
+func initializeApp() (*serviceRuntime, error) {
 	string2 := _wireStringValue
 	serviceConfig, err := bootstrap.LoadServiceConfig(string2)
 	if err != nil {
@@ -44,7 +44,9 @@ func initializeApp() (*kratos.App, error) {
 	if err != nil {
 		return nil, err
 	}
-	return app, nil
+	marketingConsumer := newMarketingConsumer(serviceConfig, marketingUseCase)
+	mainServiceRuntime := newServiceRuntime(app, marketingConsumer)
+	return mainServiceRuntime, nil
 }
 
 var (
@@ -59,6 +61,10 @@ func newDBConfig(cfg bootstrap.ServiceConfig) db.ServiceConfig {
 }
 
 // newRedisClient 把 cfg.Redis 桥到 redis client（dev 模式 addr 空时返 nil）。
+func newMarketingConsumer(cfg bootstrap.ServiceConfig, uc usecase.MarketingUseCase) *mq.MarketingConsumer {
+	return mq.NewMarketingConsumer(cfg.Kafka.Brokers, cfg.Kafka.ConsumerGroup, uc)
+}
+
 func newRedisClient(cfg bootstrap.ServiceConfig) *redis.Client {
 	if cfg.Redis.Addr == "" {
 		return nil

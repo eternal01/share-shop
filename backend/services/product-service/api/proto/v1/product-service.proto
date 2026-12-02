@@ -47,6 +47,10 @@ service ProductService {
       body: "*"
     };
   }
+  // 仅供 order-service 使用；reservation_id 支持超时重试而不重复扣减库存。
+  rpc ReserveStockWithID (ReserveStockWithIDRequest) returns (ReserveStockReply);
+  // 仅供 order-service 使用；重复释放同一 reservation 不会重复增加库存。
+  rpc ReleaseStockWithID (ReleaseStockWithIDRequest) returns (ReleaseStockReply);
 }
 
 message CreateProductRequest {
@@ -89,6 +93,7 @@ message ReserveStockRequest {
 message ReserveStockReply {
   int64 new_stock = 1;
   bool success = 2;
+  bool new_reservation = 3;
 }
 
 message ReleaseStockRequest {
@@ -98,6 +103,18 @@ message ReleaseStockRequest {
 
 message ReleaseStockReply {
   bool success = 1;
+}
+
+message ReserveStockWithIDRequest {
+  int64 id = 1;
+  int32 quantity = 2;
+  string reservation_id = 3;
+}
+
+message ReleaseStockWithIDRequest {
+  int64 id = 1;
+  int32 quantity = 2;
+  string reservation_id = 3;
 }
 
 message ProductReply {

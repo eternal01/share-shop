@@ -4,10 +4,10 @@ app:
 server:
   grpc:
     network: tcp
-    address: 0.0.0.0:0
+    address: 0.0.0.0:9000
   http:
     network: tcp
-    address: 0.0.0.0:0
+    address: 0.0.0.0:8000
 persistence:
   sql_dir: configs/sql
   db:
@@ -26,7 +26,7 @@ kafka:
   consumer_group: "share-shop-order-service"
 clients:
   # 阶段 3 批次 4：order → product 跨服务 gRPC 地址；dev 留空走 fallback。
-  product: ""
+  product: "product-service:9000"
 
 # 阶段 4-7：支付回调验签 secret。
 # secret 留空表示 dev 模式（不校验签名，仅做格式校验）。

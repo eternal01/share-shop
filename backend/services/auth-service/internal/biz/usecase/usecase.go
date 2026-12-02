@@ -11,11 +11,8 @@ package usecase
 
 import (
 	"context"
-	"strings"
-	"time"
-
-	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
+	"strings"
 
 	pkgauth "share-shop/pkg/auth"
 	"share-shop/pkg/errs"
@@ -33,18 +30,23 @@ type AuthUseCase interface {
 	ValidateToken(ctx context.Context, token string) (bool, error)
 }
 
+// UserProvisioner resolves a WeChat OpenID to the canonical business user ID.
+type UserProvisioner interface {
+	EnsureUserByOpenID(ctx context.Context, openid string) (*entity.User, error)
+}
+
 type authUseCase struct {
-	userRepo  repository.UserRepository
-	authRepo  repository.AuthRepository
-	adminRepo repository.AdminRepository
-	jwtMgr    *pkgauth.Manager
-	wxClient  *external.WXClient
-	cache     *cache.AuthCache
+	userProvisioner UserProvisioner
+	authRepo        repository.AuthRepository
+	adminRepo       repository.AdminRepository
+	jwtMgr          *pkgauth.Manager
+	wxClient        *external.WXClient
+	cache           *cache.AuthCache
 }
 
 // NewAuthUseCase 构造 authUseCase，注入所有依赖。
 func NewAuthUseCase(
-	userRepo repository.UserRepository,
+	userProvisioner UserProvisioner,
 	authRepo repository.AuthRepository,
 	adminRepo repository.AdminRepository,
 	jwtMgr *pkgauth.Manager,
@@ -52,18 +54,18 @@ func NewAuthUseCase(
 	cache *cache.AuthCache,
 ) AuthUseCase {
 	return &authUseCase{
-		userRepo:  userRepo,
-		authRepo:  authRepo,
-		adminRepo: adminRepo,
-		jwtMgr:    jwtMgr,
-		wxClient:  wxClient,
-		cache:     cache,
+		userProvisioner: userProvisioner,
+		authRepo:        authRepo,
+		adminRepo:       adminRepo,
+		jwtMgr:          jwtMgr,
+		wxClient:        wxClient,
+		cache:           cache,
 	}
 }
 
 // WXLogin 微信小程序登录：
 //  1. WXClient.Code2Session 拿 openid
-//  2. userRepo.FindByOpenID 查用户；不存在则 Save 注册
+//  2. 通过 user-service 幂等确保业务用户、钱包和分销关系存在
 //  3. 签 access + refresh
 //  4. 写 auth_tokens + Redis
 func (uc *authUseCase) WXLogin(ctx context.Context, code string) (*entity.AuthToken, error) {
@@ -76,27 +78,19 @@ func (uc *authUseCase) WXLogin(ctx context.Context, code string) (*entity.AuthTo
 		return nil, err
 	}
 
-	user, err := uc.userRepo.FindByOpenID(ctx, openid)
-	if err != nil {
-		return nil, errs.Internal("find user by openid: " + err.Error())
+	if uc.userProvisioner == nil {
+		return nil, errs.Internal("user provisioner is not configured")
 	}
-	if user == nil {
-		now := time.Now().Unix()
-		user = &entity.User{
-			OpenID:       openid,
-			Status:       "active",
-			ReferralCode: uuid.NewString()[:8],
-			CreatedAt:    now,
-			UpdatedAt:    now,
-		}
-		if err := uc.userRepo.Save(ctx, user); err != nil {
-			return nil, errs.Internal("save new wx user: " + err.Error())
-		}
+	user, err := uc.userProvisioner.EnsureUserByOpenID(ctx, openid)
+	if err != nil {
+		return nil, errs.Internal("ensure business user: " + err.Error())
+	}
+	if user == nil || user.ID == 0 {
+		return nil, errs.Internal("user service returned empty user")
 	}
 	if user.Status == "disabled" {
 		return nil, errs.Forbidden("user disabled")
 	}
-
 	return uc.issueToken(ctx, user.ID, "user")
 }
 

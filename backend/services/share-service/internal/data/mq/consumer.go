@@ -47,14 +47,14 @@ func (c *ShareConsumer) Start(ctx context.Context) error {
 				log.Printf("[share-consumer] decode order.paid: %v", err)
 				return err
 			}
-			return c.uc.CalculateCommission(ctx, p.OrderID, p.UserID, p.Amount)
+			return c.uc.ProcessOrderPaid(ctx, env.EventID, p.OrderID, p.UserID, p.Amount)
 		case events.TopicOrderCancelled:
 			p, err := events.Decode[events.OrderCancelledPayload](msg.Value)
 			if err != nil {
 				log.Printf("[share-consumer] decode order.cancelled: %v", err)
 				return err
 			}
-			return c.uc.ReverseCommission(ctx, p.OrderID)
+			return c.uc.ProcessOrderCancelled(ctx, env.EventID, p.OrderID)
 		default:
 			log.Printf("[share-consumer] ignore topic=%s", env.Topic)
 			return nil

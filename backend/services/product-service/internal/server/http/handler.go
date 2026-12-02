@@ -85,7 +85,11 @@ func (h *ProductServiceHTTPHandler) DeleteProduct(_ context.Context, _ *v1.Delet
 }
 
 func (h *ProductServiceHTTPHandler) ListProducts(ctx context.Context, req *v1.ListProductsRequest) (*v1.ListProductsReply, error) {
-	offset := int(req.GetPage()) * int(req.GetPageSize())
+	page := int(req.GetPage())
+	if page < 1 {
+		page = 1
+	}
+	offset := (page - 1) * int(req.GetPageSize())
 	// 阶段 4-4：keyword 透传 + status 默认 active + total 由仓储返。
 	products, total, err := h.uc.ListProductsWithFilter(ctx, req.GetKeyword(), "active", offset, int(req.GetPageSize()))
 	if err != nil {

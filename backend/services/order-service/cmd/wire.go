@@ -5,24 +5,26 @@ package main
 
 import (
 	"context"
+	"errors"
 
-	"github.com/go-kratos/kratos/v2"
 	"github.com/google/wire"
 
 	"share-shop/pkg/bootstrap"
 	"share-shop/pkg/db"
 	"share-shop/pkg/idempotency"
+	"share-shop/pkg/mq"
 	"share-shop/pkg/svcauth"
 	"share-shop/services/order-service/internal/biz/repository"
 	"share-shop/services/order-service/internal/biz/usecase"
 	"share-shop/services/order-service/internal/data/persistence"
 	grpcclient "share-shop/services/order-service/internal/infrastructure/grpcclient"
 	mqinfra "share-shop/services/order-service/internal/infrastructure/mq"
+	"share-shop/services/order-service/internal/infrastructure/outbox"
 	grpcsvc "share-shop/services/order-service/internal/server/grpc"
 	httpx "share-shop/services/order-service/internal/server/http"
 )
 
-func initializeApp() (*kratos.App, error) {
+func initializeApp() (*serviceRuntime, error) {
 	wire.Build(
 		wire.Value("configs/config.yaml"),
 		bootstrap.LoadServiceConfig,
@@ -31,11 +33,15 @@ func initializeApp() (*kratos.App, error) {
 		// 仓储 → usecase
 		persistence.NewOrderRepo,
 		persistence.NewOrderItemRepo,
+		persistence.NewOutboxRepo,
 		wire.Bind(new(repository.OrderRepository), new(*persistence.OrderRepo)),
 		wire.Bind(new(repository.OrderItemRepository), new(*persistence.OrderItemRepo)),
+		wire.Bind(new(outbox.Store), new(*persistence.OutboxRepo)),
 		// 阶段 3 批次 4：跨服务 product 客户端 + Kafka 事件发布
 		newProductClient,
 		newOrderEventPublisher,
+		newOutboxProducer,
+		outbox.NewDispatcher,
 		// 阶段 4-7：支付回调验签 secret（dev 留空 → 不验签）
 		newPaymentCallbackConfig,
 		usecase.NewOrderUseCase,
@@ -49,6 +55,7 @@ func initializeApp() (*kratos.App, error) {
 		newSvcAuthIssuer,
 		bootstrap.NewServiceAccountVerifier,
 		bootstrap.NewApp,
+		newServiceRuntime,
 	)
 	return nil, nil
 }
@@ -91,15 +98,30 @@ func newOrderEventPublisher(cfg bootstrap.ServiceConfig) usecase.OrderEventPubli
 	return mqinfra.NewOrderEventPublisherFromBrokers(cfg.Kafka.Brokers)
 }
 
+func newOutboxProducer(cfg bootstrap.ServiceConfig) (mq.Producer, error) {
+	return mqinfra.NewKafkaProducer(cfg.Kafka.Brokers)
+}
+
 // newPaymentCallbackConfig 阶段 4-7：从 cfg.Payment 抽 usecase.PaymentCallbackConfig。
 func newPaymentCallbackConfig(cfg bootstrap.ServiceConfig) usecase.PaymentCallbackConfig {
 	return usecase.PaymentCallbackConfig{Secret: cfg.Payment.CallbackSecret}
 }
 
-// productStockAdapter 把 gRPC client 提供的 GetProduct/ReserveStock/ReleaseStock
-// 收敛成 usecase.ProductStockClient 接口（只暴露库存相关两个方法）。
+// productStockAdapter 把 gRPC client 提供的商品查询、库存预占和释放能力
+// 收敛成订单用例需要的接口。
 type productStockAdapter struct {
 	cli grpcclient.ProductClient
+}
+
+func (a productStockAdapter) GetProductPrice(ctx context.Context, productID int64) (int64, error) {
+	reply, err := a.cli.GetProduct(ctx, productID)
+	if err != nil {
+		return 0, err
+	}
+	if reply == nil {
+		return 0, errors.New("product not found")
+	}
+	return reply.GetPrice(), nil
 }
 
 func (a productStockAdapter) ReserveStock(ctx context.Context, productID int64, qty int) error {
@@ -108,4 +130,10 @@ func (a productStockAdapter) ReserveStock(ctx context.Context, productID int64, 
 }
 func (a productStockAdapter) ReleaseStock(ctx context.Context, productID int64, qty int) error {
 	return a.cli.ReleaseStock(ctx, productID, int32(qty))
+}
+func (a productStockAdapter) ReserveStockWithID(ctx context.Context, productID int64, qty int, reservationID string) (bool, error) {
+	return a.cli.ReserveStockWithID(ctx, productID, int32(qty), reservationID)
+}
+func (a productStockAdapter) ReleaseStockWithID(ctx context.Context, productID int64, qty int, reservationID string) error {
+	return a.cli.ReleaseStockWithID(ctx, productID, int32(qty), reservationID)
 }

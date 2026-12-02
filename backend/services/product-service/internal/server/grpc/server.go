@@ -104,7 +104,11 @@ func (s *ProductServiceServer) DeleteProduct(_ context.Context, _ *v1.DeleteProd
 }
 
 func (s *ProductServiceServer) ListProducts(ctx context.Context, req *v1.ListProductsRequest) (*v1.ListProductsReply, error) {
-	offset := int(req.GetPage()) * int(req.GetPageSize())
+	page := int(req.GetPage())
+	if page < 1 {
+		page = 1
+	}
+	offset := (page - 1) * int(req.GetPageSize())
 	// 阶段 4-4：keyword 透传 + status 默认 active + total 由仓储返。
 	products, total, err := s.uc.ListProductsWithFilter(ctx, req.GetKeyword(), "active", offset, int(req.GetPageSize()))
 	if err != nil {
@@ -130,6 +134,27 @@ func (s *ProductServiceServer) ReserveStock(ctx context.Context, req *v1.Reserve
 }
 
 // ReleaseStock 库存释放。
+func (s *ProductServiceServer) ReserveStockWithID(ctx context.Context, req *v1.ReserveStockWithIDRequest) (*v1.ReserveStockReply, error) {
+	if req == nil || req.GetReservationId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "reservation_id is required")
+	}
+	newStock, created, err := s.uc.ReserveStockWithID(ctx, req.GetId(), int(req.GetQuantity()), req.GetReservationId())
+	if err != nil {
+		return nil, toGRPCErr(err)
+	}
+	return &v1.ReserveStockReply{NewStock: newStock, Success: true, NewReservation: created}, nil
+}
+
+func (s *ProductServiceServer) ReleaseStockWithID(ctx context.Context, req *v1.ReleaseStockWithIDRequest) (*v1.ReleaseStockReply, error) {
+	if req == nil || req.GetReservationId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "reservation_id is required")
+	}
+	if err := s.uc.ReleaseStockWithID(ctx, req.GetId(), int(req.GetQuantity()), req.GetReservationId()); err != nil {
+		return nil, toGRPCErr(err)
+	}
+	return &v1.ReleaseStockReply{Success: true}, nil
+}
+
 func (s *ProductServiceServer) ReleaseStock(ctx context.Context, req *v1.ReleaseStockRequest) (*v1.ReleaseStockReply, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request is required")

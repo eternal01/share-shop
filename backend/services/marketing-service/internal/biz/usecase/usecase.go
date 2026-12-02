@@ -27,8 +27,8 @@ type HotCache interface {
 type MarketingUseCase interface {
 	GetHotRecommendations(ctx context.Context, limit int) ([]*entity.Recommendation, error)
 	UpdateRecommendationScore(ctx context.Context, rec *entity.Recommendation) error
-	// 阶段 3 批次 5：消费 order.paid 事件
-	OnOrderPaid(ctx context.Context, p events.OrderPaidPayload, productID int64) error
+	// 消费 order.paid 事件；eventID 用于数据库幂等。
+	OnOrderPaid(ctx context.Context, eventID string, p events.OrderPaidPayload) error
 }
 
 type marketingUseCase struct {
@@ -85,15 +85,12 @@ func (uc *marketingUseCase) UpdateRecommendationScore(ctx context.Context, rec *
 	return uc.recRepo.UpdateScore(ctx, rec)
 }
 
-// OnOrderPaid 处理 order.paid 事件。
-//
-// 简化：productID 在事件中不带（events.OrderPaidPayload 没有 productID 字段），
-// 因此本方法要求调用方传入 productID；阶段 5 后续可扩展事件 schema。
-func (uc *marketingUseCase) OnOrderPaid(ctx context.Context, _ events.OrderPaidPayload, productID int64) error {
-	if productID == 0 {
-		return errs.BadRequest("product id is required")
+// OnOrderPaid 幂等处理一次订单支付事件的全部商品。
+func (uc *marketingUseCase) OnOrderPaid(ctx context.Context, eventID string, payload events.OrderPaidPayload) error {
+	if eventID == "" {
+		return errs.BadRequest("event id is required")
 	}
-	if err := uc.recRepo.IncScore(ctx, productID, 1, "order_paid"); err != nil {
+	if err := uc.recRepo.ApplyOrderPaid(ctx, eventID, payload.ProductIDs); err != nil {
 		return err
 	}
 	// 失效 cache

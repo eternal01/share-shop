@@ -4,10 +4,10 @@ app:
 server:
   grpc:
     network: tcp
-    address: 0.0.0.0:0
+    address: 0.0.0.0:9000
   http:
     network: tcp
-    address: 0.0.0.0:0
+    address: 0.0.0.0:8000
 persistence:
   sql_dir: configs/sql
   db:
@@ -30,6 +30,14 @@ jwt:
   secret: "dev-jwt-secret-change-me-please-32bytes-min"
   issuer: "auth-service"
   ttl: "24h"
+clients:
+  user: "user-service:9000"
+
+service_account:
+  secret: ""
+  principal: "auth-service"
+  allowlist: []
+
 wx:
   # 留空时 WXClient 会跳过真 jscode2session 调用（dev 友好）
   app_id: ""

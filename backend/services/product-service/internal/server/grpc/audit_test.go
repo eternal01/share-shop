@@ -15,8 +15,10 @@ import (
 
 // fakeProductUseCase 满足 usecase.ProductUseCase 全部方法；只测 server 层 audit 行为。
 type fakeProductUseCase struct {
-	createErr error
-	updateErr error
+	createErr             error
+	updateErr             error
+	reservationID         string
+	releasedReservationID string
 }
 
 func (f *fakeProductUseCase) CreateProduct(_ context.Context, p *entity.Product) error {
@@ -41,9 +43,39 @@ func (f *fakeProductUseCase) ReserveStock(_ context.Context, _ int64, _ int) (in
 	return 0, nil
 }
 func (f *fakeProductUseCase) ReleaseStock(_ context.Context, _ int64, _ int) error { return nil }
+func (f *fakeProductUseCase) ReserveStockWithID(_ context.Context, _ int64, _ int, reservationID string) (int64, bool, error) {
+	f.reservationID = reservationID
+	return 4, true, nil
+}
+func (f *fakeProductUseCase) ReleaseStockWithID(_ context.Context, _ int64, _ int, reservationID string) error {
+	f.releasedReservationID = reservationID
+	return nil
+}
 
 func newServerWithAudit(uc *fakeProductUseCase, ar *audit.Recorder) *ProductServiceServer {
 	return NewProductServiceServerWithAudit(uc, ar)
+}
+
+func TestStockReservationRPCUsesReservationIdentity(t *testing.T) {
+	uc := &fakeProductUseCase{}
+	server := NewProductServiceServer(uc)
+	reserve, err := server.ReserveStockWithID(context.Background(), &v1.ReserveStockWithIDRequest{
+		Id: 5, Quantity: 2, ReservationId: "order-5-item-0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reserve.GetNewReservation() || reserve.GetNewStock() != 4 || uc.reservationID != "order-5-item-0" {
+		t.Fatalf("reserve reply=%+v reservation=%q", reserve, uc.reservationID)
+	}
+	if _, err := server.ReleaseStockWithID(context.Background(), &v1.ReleaseStockWithIDRequest{
+		Id: 5, Quantity: 2, ReservationId: "order-5-item-0",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if uc.releasedReservationID != "order-5-item-0" {
+		t.Fatalf("release reservation=%q", uc.releasedReservationID)
+	}
 }
 
 func TestCreateProduct_EmitsAuditOnSuccess(t *testing.T) {

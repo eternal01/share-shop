@@ -1,0 +1,42 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: share-shop-db-migrate
+  namespace: share-shop
+  labels: { app: share-shop-db-migrate, tier: migration }
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: { app: share-shop-db-migrate }
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: mysql:8.0
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              until mysqladmin ping -h"${MYSQL_HOST}" -P"${MYSQL_PORT}" -uroot -p"${MYSQL_ROOT_PASSWORD}" --silent; do
+                echo "waiting for mysql"
+                sleep 3
+              done
+              mysql -h"${MYSQL_HOST}" -P"${MYSQL_PORT}" -uroot -p"${MYSQL_ROOT_PASSWORD}" share_shop < /migrations/001-share-shop.sql
+              mysql -h"${MYSQL_HOST}" -P"${MYSQL_PORT}" -uroot -p"${MYSQL_ROOT_PASSWORD}" share_shop < /migrations/002-order-idempotency-reservations.sql
+          env:
+            - name: MYSQL_HOST
+              valueFrom: { configMapKeyRef: { name: share-shop-config, key: MYSQL_HOST } }
+            - name: MYSQL_PORT
+              valueFrom: { configMapKeyRef: { name: share-shop-config, key: MYSQL_PORT } }
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom: { secretKeyRef: { name: share-shop-secrets, key: MYSQL_ROOT_PASSWORD } }
+          volumeMounts:
+            - { name: migrations, mountPath: /migrations, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 256Mi }
+      volumes:
+        - name: migrations
+          configMap:
+            name: share-shop-db-migrations

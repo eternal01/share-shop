@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/go-kratos/kratos/v2/transport"
 	kratoshttp "github.com/go-kratos/kratos/v2/transport/http"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -39,11 +40,24 @@ func (h *OrderServiceHTTPHandler) CreateOrder(ctx context.Context, req *v1.Creat
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request is required")
 	}
+	identityID, role, ok := requestIdentity(ctx)
+	if !ok {
+		return nil, status.Error(codes.Unauthenticated, "gateway identity is required")
+	}
+	userID := req.UserId
+	if role != "admin" {
+		userID = identityID
+	}
+	idempotencyKey := ""
+	if tr, ok := transport.FromServerContext(ctx); ok {
+		idempotencyKey = tr.RequestHeader().Get("Idempotency-Key")
+	}
 	order := &entity.Order{
-		UserID:      req.UserId,
-		TotalAmount: req.TotalAmount,
-		PayAmount:   req.PayAmount,
-		ShareToken:  req.ShareToken,
+		UserID:         userID,
+		IdempotencyKey: idempotencyKey,
+		TotalAmount:    req.TotalAmount,
+		PayAmount:      req.PayAmount,
+		ShareToken:     req.ShareToken,
 	}
 	items := make([]*entity.OrderItem, 0, len(req.Items))
 	for _, it := range req.Items {
@@ -67,13 +81,28 @@ func (h *OrderServiceHTTPHandler) GetOrder(ctx context.Context, req *v1.GetOrder
 	if order == nil {
 		return nil, status.Error(codes.NotFound, "order not found")
 	}
+	if err := authorizeOrderOwner(ctx, order); err != nil {
+		return nil, err
+	}
 	items, _ := h.uc.GetOrderItems(ctx, order.ID)
 	return toOrderReplyHTTP(order, items), nil
 }
 
 func (h *OrderServiceHTTPHandler) ListOrders(ctx context.Context, req *v1.ListOrdersRequest) (*v1.ListOrdersReply, error) {
-	offset := int(req.GetPage()) * int(req.GetPageSize())
-	orders, err := h.uc.ListOrdersByUser(ctx, req.GetUserId(), offset, int(req.GetPageSize()))
+	page := int(req.GetPage())
+	if page < 1 {
+		page = 1
+	}
+	offset := (page - 1) * int(req.GetPageSize())
+	identityID, role, ok := requestIdentity(ctx)
+	if !ok {
+		return nil, status.Error(codes.Unauthenticated, "gateway identity is required")
+	}
+	userID := req.GetUserId()
+	if role != "admin" {
+		userID = identityID
+	}
+	orders, err := h.uc.ListOrdersByUser(ctx, userID, offset, int(req.GetPageSize()))
 	if err != nil {
 		return nil, toHTTPError(err)
 	}
@@ -85,6 +114,13 @@ func (h *OrderServiceHTTPHandler) ListOrders(ctx context.Context, req *v1.ListOr
 }
 
 func (h *OrderServiceHTTPHandler) CancelOrder(ctx context.Context, req *v1.CancelOrderRequest) (*v1.OrderReply, error) {
+	current, err := h.uc.GetOrder(ctx, req.GetId())
+	if err != nil {
+		return nil, toHTTPError(err)
+	}
+	if err := authorizeOrderOwner(ctx, current); err != nil {
+		return nil, err
+	}
 	if err := h.uc.CancelOrder(ctx, req.GetId()); err != nil {
 		return nil, toHTTPError(err)
 	}
@@ -100,6 +136,13 @@ func (h *OrderServiceHTTPHandler) CancelOrder(ctx context.Context, req *v1.Cance
 func (h *OrderServiceHTTPHandler) MarkPaid(ctx context.Context, req *v1.MarkPaidRequest) (*v1.OrderReply, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
+	_, role, ok := requestIdentity(ctx)
+	if !ok {
+		return nil, status.Error(codes.Unauthenticated, "gateway identity is required")
+	}
+	if role != "admin" {
+		return nil, status.Error(codes.PermissionDenied, "admin role required")
 	}
 	if err := h.uc.MarkPaid(ctx, req.GetId()); err != nil {
 		return nil, toHTTPError(err)
@@ -134,6 +177,32 @@ func (h *OrderServiceHTTPHandler) PaymentCallback(ctx context.Context, req *v1.P
 		return nil, toHTTPError(err)
 	}
 	return &v1.PaymentCallbackReply{Accepted: accepted, Reason: reason}, nil
+}
+
+func requestIdentity(ctx context.Context) (int64, string, bool) {
+	tr, ok := transport.FromServerContext(ctx)
+	if !ok {
+		return 0, "", false
+	}
+	userID, err := strconv.ParseInt(tr.RequestHeader().Get("X-User-Id"), 10, 64)
+	if err != nil || userID == 0 {
+		return 0, "", false
+	}
+	return userID, tr.RequestHeader().Get("X-User-Role"), true
+}
+
+func authorizeOrderOwner(ctx context.Context, order *entity.Order) error {
+	if order == nil {
+		return status.Error(codes.NotFound, "order not found")
+	}
+	userID, role, ok := requestIdentity(ctx)
+	if !ok {
+		return status.Error(codes.Unauthenticated, "gateway identity is required")
+	}
+	if role != "admin" && order.UserID != userID {
+		return status.Error(codes.PermissionDenied, "order does not belong to current user")
+	}
+	return nil
 }
 
 func toOrderReplyHTTP(o *entity.Order, items []*entity.OrderItem) *v1.OrderReply {

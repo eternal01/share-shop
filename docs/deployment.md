@@ -6,7 +6,7 @@
 
 | 组件 | 版本 |
 | --- | --- |
-| Go | 1.26.4 |
+| Go | 1.25.0 |
 | Node | 22 |
 | MySQL | 8.x |
 | Redis | 7.x |
@@ -21,8 +21,8 @@
 | gateway-service | 8080 | 9080 | 无（聚合） |
 | auth-service | 8000 | 9000 | `share_shop.auth` / `auth_session` |
 | user-service | 8001 | 9001 | `share_shop.user` / `user_distribution` / `user_wallet` |
-| product-service | 8002 | 9002 | `share_shop.product` / `merchant` |
-| order-service | 8003 | 9003 | `share_shop.order` / `order_item` |
+| product-service | 8002 | 9002 | `share_shop.product` / `merchant` / `stock_reservations` |
+| order-service | 8003 | 9003 | `share_shop.order` / `order_item` / `event_outbox` |
 | share-service | 8004 | 9004 | `share_shop.share_record` / `commission_log` |
 | marketing-service | 8005 | 9005 | `share_shop.recommendation` |
 
@@ -35,7 +35,7 @@
 `deploy/Dockerfile` 是多阶段构建：
 
 ```dockerfile
-FROM golang:1.26.4-alpine AS build
+FROM golang:1.25.0-alpine AS build
 WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
@@ -90,12 +90,36 @@ docker compose -f docker-compose.yml up -d
 - `01-configmap.yaml` — 通用配置（DB/Redis/Kafka/下游地址），**不含 secret**
 - `02-deployment.template.yaml` — 单服务 Deployment + Service 模板
 - `03-ingress.yaml` — 网关 Ingress
+- `04-migration-job.yaml` — MySQL 初始化/迁移 Job
 
 操作步骤：
+
+> `001-share-shop.sql` 是新库初始化脚本，不会修改已经存在的表；`002` 补订单幂等与库存预占字段/表。历史 `auth_users` 对齐使用独立工具，K8s Job 不会自动执行。先在生产数据副本上验证；迁移遇到 ID、OpenID、推荐码或分销关系冲突会停止，需人工解决后再重试。不要在生产库直接试跑未经验证的迁移。
 
 ```bash
 kubectl apply -f deploy/k8s/00-namespace.yaml
 kubectl apply -f deploy/k8s/01-configmap.yaml
+
+# Secret 由部署系统创建，不要提交明文到仓库。
+kubectl -n share-shop create secret generic share-shop-secrets \
+  --from-literal=MYSQL_ROOT_PASSWORD='<mysql-root-password>' \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+# 打包初始化脚本和增量迁移；执行前先备份并在同版本 MySQL 测试数据副本验证。
+kubectl -n share-shop create configmap share-shop-db-migrations \
+  --from-file=001-share-shop.sql=deploy/mysql/init.sql \
+  --from-file=002-order-idempotency-reservations.sql=deploy/mysql/migrations/002-order-idempotency-reservations.sql \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n share-shop delete job share-shop-db-migrate --ignore-not-found
+kubectl apply -f deploy/k8s/04-migration-job.yaml
+kubectl -n share-shop wait --for=condition=complete job/share-shop-db-migrate --timeout=5m
+
+# 存量库用户对齐：先通过 Secret 管理方式注入 MYSQL_DSN，默认只读 dry-run。
+cd backend
+go run ./cmd/migrate-auth-users
+# 检查报告并在备份/演练通过后，显式指定 schema 才会写入。
+go run ./cmd/migrate-auth-users --apply --confirm-schema=share_shop
+cd ..
 
 # 对 7 个服务各生成一份 deployment/service：
 for svc in auth user product order share marketing gateway; do

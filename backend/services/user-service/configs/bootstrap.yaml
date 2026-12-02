@@ -4,7 +4,7 @@ app:
 server:
   grpc:
     network: tcp
-    address: 0.0.0.0:0
+    address: 0.0.0.0:9000
   http:
     network: tcp
-    address: 0.0.0.0:0
+    address: 0.0.0.0:8000

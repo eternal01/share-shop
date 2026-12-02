@@ -26,6 +26,17 @@ func newMockUserRepo() *mockUserRepo {
 	return &mockUserRepo{byID: map[int64]*entity.User{}, nextID: 1}
 }
 
+func (r *mockUserRepo) FindByOpenID(_ context.Context, openid string) (*entity.User, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, user := range r.byID {
+		if user.OpenID == openid {
+			return user, nil
+		}
+	}
+	return nil, nil
+}
+
 func (r *mockUserRepo) Create(ctx context.Context, u *entity.User) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -156,6 +167,39 @@ func newWiredUC() (UserUseCase, *mockUserRepo, *mockDistRepo, *mockWalletRepo) {
 	wr := newMockWalletRepo()
 	uc := NewUserUseCase(ur, dr, wr, &mockWalletTxRepo{})
 	return uc, ur, dr, wr
+}
+
+func TestEnsureUserByOpenID_DoesNotRecreateDeletedIdentity(t *testing.T) {
+	uc, users, _, wallets := newWiredUC()
+	users.byID[44] = &entity.User{ID: 44, OpenID: "deleted-openid", Status: "active", DeletedAt: 123}
+	user, err := uc.EnsureUserByOpenID(context.Background(), "deleted-openid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user.ID != 44 || user.Status != "disabled" || user.DeletedAt == 0 {
+		t.Fatalf("deleted user was not rejected safely: %+v", user)
+	}
+	if len(users.byID) != 1 || len(wallets.wallets) != 0 {
+		t.Fatalf("deleted identity was recreated or provisioned: users=%d wallets=%d", len(users.byID), len(wallets.wallets))
+	}
+}
+
+func TestEnsureUserByOpenID_IsIdempotentAndCreatesWallet(t *testing.T) {
+	uc, users, _, wallets := newWiredUC()
+	first, err := uc.EnsureUserByOpenID(context.Background(), "wx-openid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := uc.EnsureUserByOpenID(context.Background(), "wx-openid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == 0 || second.ID != first.ID {
+		t.Fatalf("expected same nonzero user id, got first=%d second=%d", first.ID, second.ID)
+	}
+	if len(users.byID) != 1 || wallets.wallets[first.ID] == nil {
+		t.Fatalf("expected one business user and initialized wallet; users=%d wallet=%+v", len(users.byID), wallets.wallets[first.ID])
+	}
 }
 
 func TestCreateUser_NoParent_Level0(t *testing.T) {

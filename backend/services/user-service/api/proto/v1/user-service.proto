@@ -38,6 +38,10 @@ service UserService {
       get: "/api/v1/users/{id}/distribution"
     };
   }
+  // 仅供 auth-service 内部调用；保证业务用户存在并返回规范 user_id。
+  rpc EnsureUserByOpenID (EnsureUserByOpenIDRequest) returns (EnsureUserByOpenIDReply);
+  // 仅供内部服务调用；不映射 HTTP。biz_type + biz_id 用于幂等记账。
+  rpc AdjustWallet (AdjustWalletRequest) returns (WalletReply);
 }
 
 message CreateUserRequest {
@@ -99,6 +103,29 @@ message DistributionNode {
 message ListUsersReply {
   repeated UserReply users = 1;
   int64 total = 2;
+}
+
+message EnsureUserByOpenIDRequest {
+  string openid = 1;
+}
+
+message EnsureUserByOpenIDReply {
+  int64 user_id = 1;
+  string status = 2;
+}
+
+message AdjustWalletRequest {
+  int64 user_id = 1;
+  int64 amount = 2;
+  string biz_type = 3;
+  int64 biz_id = 4;
+  string remark = 5;
+}
+
+message WalletReply {
+  int64 user_id = 1;
+  int64 balance = 2;
+  string currency = 3;
 }
 
 message DeleteReply {

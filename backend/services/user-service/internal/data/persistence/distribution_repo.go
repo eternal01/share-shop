@@ -83,33 +83,9 @@ func (r *DistributionRepo) GetAncestors(ctx context.Context, userID int64) ([]*e
 	if path == "" {
 		return nil, nil
 	}
-	// 拆 path 为 referrer id 列表（path 形如 "1/4/7"），level 从 1 起算。
-	parts := splitPath(path)
-	if len(parts) == 0 {
-		return nil, nil
-	}
-	// 批量查 ancestors
-	args := []interface{}{parts[0]}
-	if len(parts) > 1 {
-		args = append(args, parts[1])
-	} else {
-		args = append(args, 0)
-	}
-	if len(parts) > 2 {
-		args = append(args, parts[2])
-	} else {
-		args = append(args, 0)
-	}
-	const qa = "SELECT id, user_id, referrer_id, level, path, created_at, updated_at, deleted_at FROM user_distributions WHERE user_id IN (?, ?, ?) AND deleted_at = 0"
-	var pos []distributionPO
-	if err := r.db.WithContext(ctx).Raw(qa, args...).Scan(&pos).Error; err != nil {
-		return nil, err
-	}
-	out := make([]*entity.UserDistribution, 0, len(pos))
-	for i := range pos {
-		out = append(out, pos[i].toEntity())
-	}
-	return out, nil
+	// path 形如 "root/parent/current"。剔除当前用户后从近到远返回最多三级祖先，
+	// Level=1 表示直接推荐人，避免依赖祖先本身是否拥有 distribution 行。
+	return ancestorNodes(path, userID), nil
 }
 
 // Create 写一条分销节点。
@@ -119,6 +95,22 @@ func (r *DistributionRepo) Create(ctx context.Context, d *entity.UserDistributio
 	}
 	const q = "INSERT INTO user_distributions (user_id, referrer_id, level, path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
 	return r.db.WithContext(ctx).Exec(q, d.UserID, d.ReferrerID, d.Level, d.Path, d.CreatedAt, d.UpdatedAt).Error
+}
+
+func ancestorNodes(path string, userID int64) []*entity.UserDistribution {
+	parts := splitPath(path)
+	if len(parts) > 0 && parts[len(parts)-1] == userID {
+		parts = parts[:len(parts)-1]
+	}
+	out := make([]*entity.UserDistribution, 0, 3)
+	for i := len(parts) - 1; i >= 0 && len(out) < 3; i-- {
+		out = append(out, &entity.UserDistribution{
+			UserID: parts[i],
+			Level:  len(out) + 1,
+			Path:   path,
+		})
+	}
+	return out
 }
 
 // splitPath 拆 "1/4/7" 为 [1 4 7]。

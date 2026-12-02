@@ -4,10 +4,10 @@ app:
 server:
   grpc:
     network: tcp
-    address: 0.0.0.0:0
+    address: 0.0.0.0:9000
   http:
     network: tcp
-    address: 0.0.0.0:0
+    address: 0.0.0.0:8000
 persistence:
   sql_dir: configs/sql
   db:
@@ -24,6 +24,17 @@ kafka:
   brokers:
     - kafka:9092
   consumer_group: "share-shop-gateway-service"
+clients:
+  auth_http: "http://auth-service:8000"
+  user_http: "http://user-service:8000"
+  product_http: "http://product-service:8000"
+  order_http: "http://order-service:8000"
+  share_http: "http://share-service:8000"
+  marketing_http: "http://marketing-service:8000"
+jwt:
+  secret: "dev-jwt-secret-change-me-please-32bytes-min"
+  issuer: "auth-service"
+  ttl: "24h"
 
 # 阶段 4-1：可观测性配置
 observability:

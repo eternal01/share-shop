@@ -98,3 +98,35 @@ func (r *RecommendationRepo) IncScore(ctx context.Context, productID int64, delt
 	now := time.Now().Unix()
 	return r.db.WithContext(ctx).Exec(q, productID, delta, reason, "hot", now, now).Error
 }
+
+// ApplyOrderPaid 在同一事务中记录消费幂等键并更新全部商品热度。
+func (r *RecommendationRepo) ApplyOrderPaid(ctx context.Context, eventID string, productIDs []int64) error {
+	if eventID == "" || len(productIDs) == 0 {
+		return nil
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		claimed := tx.Exec(
+			"INSERT IGNORE INTO processed_events (consumer_name, event_id, processed_at) VALUES ('marketing-service', ?, UNIX_TIMESTAMP())",
+			eventID,
+		)
+		if claimed.Error != nil {
+			return claimed.Error
+		}
+		if claimed.RowsAffected == 0 {
+			return nil
+		}
+		now := time.Now().Unix()
+		const upsert = `INSERT INTO recommendations (product_id, score, reason, type, created_at, updated_at)
+			VALUES (?, 1, 'order_paid', 'hot', ?, ?)
+			ON DUPLICATE KEY UPDATE score = score + 1, reason = 'order_paid', updated_at = VALUES(updated_at)`
+		for _, productID := range productIDs {
+			if productID == 0 {
+				continue
+			}
+			if err := tx.Exec(upsert, productID, now, now).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

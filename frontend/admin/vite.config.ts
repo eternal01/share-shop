@@ -4,8 +4,7 @@ import path from 'node:path';
 
 // 阶段 6-1：admin 前端构建配置
 //
-// dev 时通过 Vite proxy 把 /api/* 转发到本地 gateway (默认 8000)，
-// 避免 CORS 与跨域 cookie。生产由 nginx / k8s ingress 反代。
+// dev 和生产均只通过统一 gateway 访问后端。
 export default defineConfig({
   plugins: [react()],
   resolve: {
@@ -18,7 +17,7 @@ export default defineConfig({
     host: '0.0.0.0',
     proxy: {
       '/api': {
-        target: process.env.VITE_GATEWAY ?? 'http://127.0.0.1:8000',
+        target: process.env.VITE_GATEWAY_API ?? 'http://127.0.0.1:8080',
         changeOrigin: true,
       },
     },

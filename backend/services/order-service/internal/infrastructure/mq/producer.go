@@ -17,3 +17,11 @@ func newKafkaProducer(brokers []string) (mq.Producer, error) {
 	_ = time.Second
 	return kafkamq.NewProducer(brokers)
 }
+
+// NewKafkaProducer 构造供 outbox dispatcher 使用的通用 producer。
+func NewKafkaProducer(brokers []string) (mq.Producer, error) {
+	if len(brokers) == 0 {
+		return nil, nil
+	}
+	return newKafkaProducer(brokers)
+}

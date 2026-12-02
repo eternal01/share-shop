@@ -8,10 +8,11 @@ import (
 
 func TestWrap_RoundTrip(t *testing.T) {
 	paid := OrderPaidPayload{
-		OrderID: 42,
-		UserID:  7,
-		Amount:  9900,
-		PaidAt:  time.Date(2026, 6, 11, 8, 0, 0, 0, time.UTC),
+		OrderID:    42,
+		UserID:     7,
+		Amount:     9900,
+		ProductIDs: []int64{10, 20},
+		PaidAt:     time.Date(2026, 6, 11, 8, 0, 0, 0, time.UTC),
 	}
 	msg, err := Wrap(TopicOrderPaid, "evt-001", "order-service", paid)
 	if err != nil {
@@ -30,6 +31,9 @@ func TestWrap_RoundTrip(t *testing.T) {
 	}
 	if got.OrderID != 42 || got.UserID != 7 || got.Amount != 9900 {
 		t.Errorf("payload mismatch: %+v", got)
+	}
+	if len(got.ProductIDs) != 2 || got.ProductIDs[0] != 10 || got.ProductIDs[1] != 20 {
+		t.Errorf("product_ids mismatch: %v", got.ProductIDs)
 	}
 	if !got.PaidAt.Equal(paid.PaidAt) {
 		t.Errorf("paid_at mismatch: got=%v want=%v", got.PaidAt, paid.PaidAt)

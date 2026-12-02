@@ -38,10 +38,11 @@ type EventEnvelope struct {
 
 // OrderPaidPayload: order-service 发出，share-service / marketing-service 订阅。
 type OrderPaidPayload struct {
-	OrderID int64     `json:"order_id"`
-	UserID  int64     `json:"user_id"`
-	Amount  int64     `json:"amount"` // 单位：分
-	PaidAt  time.Time `json:"paid_at"`
+	OrderID    int64     `json:"order_id"`
+	UserID     int64     `json:"user_id"`
+	Amount     int64     `json:"amount"` // 单位：分
+	ProductIDs []int64   `json:"product_ids,omitempty"`
+	PaidAt     time.Time `json:"paid_at"`
 }
 
 // OrderCompletedPayload: order-service 发出，触发佣金结算。

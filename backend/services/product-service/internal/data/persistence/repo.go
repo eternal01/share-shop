@@ -9,11 +9,14 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"share-shop/pkg/db"
 	"share-shop/services/product-service/internal/biz/entity"
+	"share-shop/services/product-service/internal/biz/repository"
 )
 
 // productPO 描述 products 表。
@@ -68,13 +71,24 @@ func (r *ProductRepo) Create(ctx context.Context, p *entity.Product) error {
 	if p == nil {
 		return nil
 	}
-	q, ok := r.queries["product.create"]
-	if !ok {
-		return nil
+	po := &productPO{
+		MerchantID:  p.MerchantID,
+		Name:        p.Name,
+		Category:    p.Category,
+		SKU:         p.SKU,
+		Price:       p.Price,
+		Stock:       p.Stock,
+		Status:      p.Status,
+		Image:       p.Image,
+		Description: p.Description,
+		CreatedAt:   p.CreatedAt,
+		UpdatedAt:   p.UpdatedAt,
 	}
-	return r.db.WithContext(ctx).Exec(q,
-		p.MerchantID, p.Name, p.Category, p.SKU, p.Price, p.Stock, p.Status, p.Image, p.Description, p.CreatedAt, p.UpdatedAt,
-	).Error
+	if err := r.db.WithContext(ctx).Create(po).Error; err != nil {
+		return err
+	}
+	p.ID = po.ID
+	return nil
 }
 
 func (r *ProductRepo) Update(ctx context.Context, p *entity.Product) error {
@@ -188,4 +202,116 @@ func (r *ProductRepo) ReleaseStock(ctx context.Context, productID int64, qty int
 		"UPDATE products SET stock = stock + ?, updated_at = UNIX_TIMESTAMP() WHERE id = ?",
 		qty, productID,
 	).Error
+}
+
+type stockReservationPO struct {
+	ReservationID string `gorm:"column:reservation_id;primaryKey"`
+	ProductID     int64  `gorm:"column:product_id"`
+	Quantity      int    `gorm:"column:quantity"`
+	Status        string `gorm:"column:status"`
+}
+
+func (stockReservationPO) TableName() string { return "stock_reservations" }
+
+// ReserveStockWithID atomically records a reservation and decrements stock exactly once.
+func (r *ProductRepo) ReserveStockWithID(ctx context.Context, productID int64, qty int, reservationID string) (int64, bool, error) {
+	if productID == 0 || qty <= 0 || strings.TrimSpace(reservationID) == "" {
+		return 0, false, errors.New("invalid stock reservation")
+	}
+	var remaining int64
+	created := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Exec(
+			"INSERT IGNORE INTO stock_reservations (reservation_id, product_id, quantity, status, created_at, updated_at) VALUES (?, ?, ?, 'reserved', UNIX_TIMESTAMP(), UNIX_TIMESTAMP())",
+			reservationID, productID, qty,
+		)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			var existing stockReservationPO
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("reservation_id = ?", reservationID).Take(&existing).Error; err != nil {
+				return err
+			}
+			if existing.ProductID != productID || existing.Quantity != qty {
+				return repository.ErrStockReservationConflict
+			}
+			if existing.Status == "reserved" {
+				var product productPO
+				if err := tx.Select("stock").Where("id = ? AND deleted_at = 0", productID).Take(&product).Error; err != nil {
+					return err
+				}
+				remaining = product.Stock
+				return nil
+			}
+			if existing.Status != "released" {
+				return repository.ErrStockReservationConflict
+			}
+			// A failed order persistence may have compensated this reservation. The
+			// same idempotency key must be able to retry after that release.
+			var product productPO
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND deleted_at = 0 AND status = 'active'", productID).Take(&product).Error; err != nil {
+				return err
+			}
+			if product.Stock < int64(qty) {
+				return errors.New("insufficient stock")
+			}
+			remaining = product.Stock - int64(qty)
+			if err := tx.Exec("UPDATE products SET stock = ?, updated_at = UNIX_TIMESTAMP() WHERE id = ?", remaining, productID).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&stockReservationPO{}).Where("reservation_id = ? AND status = 'released'", reservationID).Update("status", "reserved").Error; err != nil {
+				return err
+			}
+			created = true
+			return nil
+		}
+		created = true
+
+		var product productPO
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND deleted_at = 0 AND status = 'active'", productID).Take(&product).Error; err != nil {
+			return err
+		}
+		if product.Stock < int64(qty) {
+			return errors.New("insufficient stock")
+		}
+		remaining = product.Stock - int64(qty)
+		return tx.Exec("UPDATE products SET stock = ?, updated_at = UNIX_TIMESTAMP() WHERE id = ?", remaining, productID).Error
+	})
+	return remaining, created, err
+}
+
+// ReleaseStockWithID atomically returns stock at most once per reservation.
+func (r *ProductRepo) ReleaseStockWithID(ctx context.Context, productID int64, qty int, reservationID string) error {
+	if productID == 0 || qty <= 0 || strings.TrimSpace(reservationID) == "" {
+		return errors.New("invalid stock reservation")
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var reservation stockReservationPO
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("reservation_id = ?", reservationID).Take(&reservation).Error; err != nil {
+			return err
+		}
+		if reservation.ProductID != productID || reservation.Quantity != qty {
+			return repository.ErrStockReservationConflict
+		}
+		if reservation.Status == "released" {
+			return nil
+		}
+		if reservation.Status != "reserved" {
+			return repository.ErrStockReservationConflict
+		}
+		if err := tx.Model(&stockReservationPO{}).Where("reservation_id = ? AND status = 'reserved'", reservationID).Updates(map[string]any{
+			"status": "released", "updated_at": time.Now().Unix(),
+		}).Error; err != nil {
+			return err
+		}
+		updated := tx.Exec("UPDATE products SET stock = stock + ?, updated_at = UNIX_TIMESTAMP() WHERE id = ? AND deleted_at = 0", qty, productID)
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected != 1 {
+			return errors.New("product not found while releasing stock")
+		}
+		return nil
+	})
 }

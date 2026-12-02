@@ -1,37 +1,79 @@
-// Package grpcclient 收拢 share-service 对 user-service 的 gRPC 调用（dev fallback）。
-//
-// 阶段 3 批次 5：只暴露 share 用到的两个能力：拿 ancestors、调 wallet 落账。
-// 真正连 user-service 的 client 在阶段 6 接入；本批次走 dev 桩，确保链路不阻塞启动。
+// Package grpcclient 实现 share-service 对 user-service 的分销查询调用。
 package grpcclient
 
 import (
 	"context"
+	"errors"
 	"log"
+	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+
+	"share-shop/pkg/svcauth"
 	"share-shop/services/share-service/internal/biz/usecase"
+	userv1 "share-shop/services/user-service/api/proto/v1"
 )
 
-// UserClient 抽象对 user-service 的调用。
+// UserClient 暴露 share-service 所需的用户域能力。
 type UserClient struct {
-	enabled bool
+	client userv1.UserServiceClient
 }
 
-// NewUserClient 构造 UserClient（dev 模式 enabled=false，所有调用打日志返回零值）。
-func NewUserClient(_ string) *UserClient {
-	return &UserClient{enabled: false}
-}
-
-// GetAncestors 实现 usecase.DistributionClient（dev 模式返空切片）。
-func (c *UserClient) GetAncestors(_ context.Context, userID int64) ([]usecase.AncestorNode, error) {
-	if c.enabled {
-		// 阶段 6: 调 user-service 真 gRPC GetDistribution
+// NewUserClient 创建真实 gRPC 客户端；地址为空时保留开发环境降级模式。
+func NewUserClient(addr string, issuer *svcauth.Issuer) *UserClient {
+	if addr == "" {
+		return &UserClient{}
 	}
-	log.Printf("[dev-user-client] GetAncestors user_id=%d (no-op)", userID)
-	return nil, nil
+	opts := []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}
+	if issuer != nil {
+		opts = append(opts, grpc.WithUnaryInterceptor(svcauth.UnaryClientInterceptor(issuer)))
+	}
+	conn, err := grpc.Dial(addr, opts...)
+	if err != nil {
+		log.Printf("[user-client] dial %s: %v", addr, err)
+		return &UserClient{}
+	}
+	return &UserClient{client: userv1.NewUserServiceClient(conn)}
 }
 
-// IncBalance 实现 usecase.WalletClient（dev 模式 noop）。
-func (c *UserClient) IncBalance(_ context.Context, userID, amount int64, bizType, bizID string) error {
-	log.Printf("[dev-user-client] IncBalance user_id=%d amount=%d biz_type=%s biz_id=%s (no-op)", userID, amount, bizType, bizID)
-	return nil
+// GetAncestors 查询距离付款用户最近的三级推荐人。
+func (c *UserClient) GetAncestors(ctx context.Context, userID int64) ([]usecase.AncestorNode, error) {
+	if userID == 0 {
+		return nil, errors.New("user id is required")
+	}
+	if c == nil || c.client == nil {
+		return nil, errors.New("user service client is not configured")
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	reply, err := c.client.GetDistribution(callCtx, &userv1.GetDistributionRequest{Id: userID})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]usecase.AncestorNode, 0, len(reply.GetNodes()))
+	for _, node := range reply.GetNodes() {
+		if node.GetUserId() == 0 || node.GetLevel() < 1 || node.GetLevel() > 3 {
+			continue
+		}
+		out = append(out, usecase.AncestorNode{UserID: node.GetUserId(), Level: int(node.GetLevel())})
+	}
+	return out, nil
+}
+
+// IncBalance 调用仅限内部 gRPC 的幂等钱包调整接口。
+func (c *UserClient) IncBalance(ctx context.Context, userID, amount int64, bizType string, bizID int64) error {
+	if c == nil || c.client == nil {
+		return errors.New("user service client is not configured")
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_, err := c.client.AdjustWallet(callCtx, &userv1.AdjustWalletRequest{
+		UserId:  userID,
+		Amount:  amount,
+		BizType: bizType,
+		BizId:   bizID,
+		Remark:  "distribution commission",
+	})
+	return err
 }

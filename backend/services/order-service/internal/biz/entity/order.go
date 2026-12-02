@@ -2,6 +2,9 @@ package entity
 
 type Order struct {
 	ID             int64  `json:"id"`
+	IdempotencyKey string `json:"-"`
+	ReservationID  string `json:"-"`
+	RequestHash    string `json:"-"`
 	UserID         int64  `json:"user_id"`
 	Status         string `json:"status"`
 	TotalAmount    int64  `json:"total_amount"`

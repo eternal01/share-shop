@@ -84,7 +84,11 @@ func (s *UserServiceServer) DeleteUser(ctx context.Context, req *v1.DeleteUserRe
 }
 
 func (s *UserServiceServer) ListUsers(ctx context.Context, req *v1.ListUsersRequest) (*v1.ListUsersReply, error) {
-	offset := int(req.GetPage()) * int(req.GetPageSize())
+	page := int(req.GetPage())
+	if page < 1 {
+		page = 1
+	}
+	offset := (page - 1) * int(req.GetPageSize())
 	// 阶段 4-4：把 keyword 透传进 usecase，仓储层负责模糊匹配 + created_at DESC。
 	users, total, err := s.uc.ListUsersWithFilter(ctx, req.GetKeyword(), offset, int(req.GetPageSize()))
 	if err != nil {
@@ -110,6 +114,31 @@ func (s *UserServiceServer) GetDistribution(ctx context.Context, req *v1.GetDist
 		})
 	}
 	return reply, nil
+}
+
+func (s *UserServiceServer) EnsureUserByOpenID(ctx context.Context, req *v1.EnsureUserByOpenIDRequest) (*v1.EnsureUserByOpenIDReply, error) {
+	if req == nil || req.GetOpenid() == "" {
+		return nil, status.Error(codes.InvalidArgument, "openid is required")
+	}
+	user, err := s.uc.EnsureUserByOpenID(ctx, req.GetOpenid())
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &v1.EnsureUserByOpenIDReply{UserId: user.ID, Status: user.Status}, nil
+}
+
+func (s *UserServiceServer) AdjustWallet(ctx context.Context, req *v1.AdjustWalletRequest) (*v1.WalletReply, error) {
+	if req == nil || req.GetUserId() == 0 || req.GetAmount() == 0 || req.GetBizType() == "" || req.GetBizId() == 0 {
+		return nil, status.Error(codes.InvalidArgument, "user_id, amount, biz_type and biz_id are required")
+	}
+	if err := s.uc.IncWallet(ctx, req.GetUserId(), req.GetAmount(), req.GetBizType(), req.GetBizId(), req.GetRemark()); err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	wallet, err := s.uc.GetWallet(ctx, req.GetUserId())
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &v1.WalletReply{UserId: wallet.UserID, Balance: wallet.Balance, Currency: wallet.Currency}, nil
 }
 
 // toUserReply entity.User → v1.UserReply。

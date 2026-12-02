@@ -2,9 +2,12 @@ package repository
 
 import (
 	"context"
+	"errors"
 
 	"share-shop/services/product-service/internal/biz/entity"
 )
+
+var ErrStockReservationConflict = errors.New("stock reservation id reused with different request or state")
 
 type ProductRepository interface {
 	Create(ctx context.Context, product *entity.Product) error
@@ -16,6 +19,8 @@ type ProductRepository interface {
 	// 阶段 3 批次 4 引入：库存预占 / 释放
 	ReserveStock(ctx context.Context, productID int64, qty int) (int64, error)
 	ReleaseStock(ctx context.Context, productID int64, qty int) error
+	ReserveStockWithID(ctx context.Context, productID int64, qty int, reservationID string) (stock int64, created bool, err error)
+	ReleaseStockWithID(ctx context.Context, productID int64, qty int, reservationID string) error
 }
 
 type MerchantRepository interface {

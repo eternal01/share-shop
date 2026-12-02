@@ -54,10 +54,11 @@ func (s *OrderServiceServer) CreateOrder(ctx context.Context, req *v1.CreateOrde
 	reply := &v1.OrderReply{}
 	err := s.wrapperIdempotent(ctx, "POST /api/v1/orders", req, reply, func(ctx context.Context) (proto.Message, error) {
 		order := &entity.Order{
-			UserID:      req.UserId,
-			TotalAmount: req.TotalAmount,
-			PayAmount:   req.PayAmount,
-			ShareToken:  req.ShareToken,
+			UserID:         req.UserId,
+			IdempotencyKey: idempotencyKeyFromCtx(ctx),
+			TotalAmount:    req.TotalAmount,
+			PayAmount:      req.PayAmount,
+			ShareToken:     req.ShareToken,
 		}
 		items := make([]*entity.OrderItem, 0, len(req.Items))
 		for _, it := range req.Items {
@@ -98,7 +99,11 @@ func (s *OrderServiceServer) GetOrder(ctx context.Context, req *v1.GetOrderReque
 }
 
 func (s *OrderServiceServer) ListOrders(ctx context.Context, req *v1.ListOrdersRequest) (*v1.ListOrdersReply, error) {
-	offset := int(req.GetPage()) * int(req.GetPageSize())
+	page := int(req.GetPage())
+	if page < 1 {
+		page = 1
+	}
+	offset := (page - 1) * int(req.GetPageSize())
 	orders, err := s.uc.ListOrdersByUser(ctx, req.GetUserId(), offset, int(req.GetPageSize()))
 	if err != nil {
 		return nil, toGRPCErr(err)

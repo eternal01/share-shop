@@ -33,7 +33,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           # 与仓库根 mise.toml 声明的 go 版本对齐
-          go-version: "1.26.4"
+          go-version: "1.25.0"
           cache-dependency-path: backend/go.sum
 
       - name: cache protoc tools

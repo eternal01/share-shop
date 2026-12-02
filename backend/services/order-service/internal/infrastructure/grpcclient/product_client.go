@@ -25,6 +25,8 @@ type ProductClient interface {
 	GetProduct(ctx context.Context, id int64) (*productv1.ProductReply, error)
 	ReserveStock(ctx context.Context, productID int64, qty int32) (int64, error)
 	ReleaseStock(ctx context.Context, productID int64, qty int32) error
+	ReserveStockWithID(ctx context.Context, productID int64, qty int32, reservationID string) (created bool, err error)
+	ReleaseStockWithID(ctx context.Context, productID int64, qty int32, reservationID string) error
 }
 
 // grpcProductClient 用真实 gRPC 客户端实现。
@@ -62,6 +64,23 @@ func (c *grpcProductClient) ReserveStock(ctx context.Context, productID int64, q
 	return reply.GetNewStock(), nil
 }
 
+func (c *grpcProductClient) ReserveStockWithID(ctx context.Context, productID int64, qty int32, reservationID string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	reply, err := c.client.ReserveStockWithID(ctx, &productv1.ReserveStockWithIDRequest{Id: productID, Quantity: qty, ReservationId: reservationID})
+	if err != nil {
+		return false, err
+	}
+	return reply.GetNewReservation(), nil
+}
+
+func (c *grpcProductClient) ReleaseStockWithID(ctx context.Context, productID int64, qty int32, reservationID string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_, err := c.client.ReleaseStockWithID(ctx, &productv1.ReleaseStockWithIDRequest{Id: productID, Quantity: qty, ReservationId: reservationID})
+	return err
+}
+
 func (c *grpcProductClient) ReleaseStock(ctx context.Context, productID int64, qty int32) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -80,6 +99,12 @@ func (devProductClient) ReserveStock(_ context.Context, _ int64, _ int32) (int64
 	return 0, nil
 }
 func (devProductClient) ReleaseStock(_ context.Context, _ int64, _ int32) error {
+	return nil
+}
+func (devProductClient) ReserveStockWithID(_ context.Context, _ int64, _ int32, _ string) (bool, error) {
+	return false, nil
+}
+func (devProductClient) ReleaseStockWithID(_ context.Context, _ int64, _ int32, _ string) error {
 	return nil
 }
 

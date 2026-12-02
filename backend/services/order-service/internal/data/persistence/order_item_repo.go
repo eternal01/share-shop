@@ -12,28 +12,30 @@ import (
 
 // orderItemPO 描述 order_items 表。
 type orderItemPO struct {
-	ID        int64 `gorm:"column:id;primaryKey;autoIncrement"`
-	OrderID   int64 `gorm:"column:order_id;index"`
-	ProductID int64 `gorm:"column:product_id;index"`
-	Quantity  int   `gorm:"column:quantity"`
-	UnitPrice int64 `gorm:"column:unit_price"`
-	CreatedAt int64 `gorm:"column:created_at;autoCreateTime"`
-	UpdatedAt int64 `gorm:"column:updated_at;autoUpdateTime"`
-	DeletedAt int64 `gorm:"column:deleted_at;default:0"`
+	ID                 int64  `gorm:"column:id;primaryKey;autoIncrement"`
+	OrderID            int64  `gorm:"column:order_id;index"`
+	ProductID          int64  `gorm:"column:product_id;index"`
+	Quantity           int    `gorm:"column:quantity"`
+	UnitPrice          int64  `gorm:"column:unit_price"`
+	StockReservationID string `gorm:"column:stock_reservation_id"`
+	CreatedAt          int64  `gorm:"column:created_at;autoCreateTime"`
+	UpdatedAt          int64  `gorm:"column:updated_at;autoUpdateTime"`
+	DeletedAt          int64  `gorm:"column:deleted_at;default:0"`
 }
 
 func (orderItemPO) TableName() string { return "order_items" }
 
 func (p *orderItemPO) toEntity() *entity.OrderItem {
 	return &entity.OrderItem{
-		ID:        p.ID,
-		OrderID:   p.OrderID,
-		ProductID: p.ProductID,
-		Quantity:  p.Quantity,
-		UnitPrice: p.UnitPrice,
-		CreatedAt: p.CreatedAt,
-		UpdatedAt: p.UpdatedAt,
-		DeletedAt: p.DeletedAt,
+		ID:                 p.ID,
+		OrderID:            p.OrderID,
+		ProductID:          p.ProductID,
+		Quantity:           p.Quantity,
+		UnitPrice:          p.UnitPrice,
+		StockReservationID: p.StockReservationID,
+		CreatedAt:          p.CreatedAt,
+		UpdatedAt:          p.UpdatedAt,
+		DeletedAt:          p.DeletedAt,
 	}
 }
 
@@ -61,7 +63,7 @@ func (r *OrderItemRepo) Create(ctx context.Context, it *entity.OrderItem) error 
 	if !ok {
 		return nil
 	}
-	return r.db.WithContext(ctx).Exec(q, it.OrderID, it.ProductID, it.Quantity, it.UnitPrice, it.CreatedAt, it.UpdatedAt).Error
+	return r.db.WithContext(ctx).Exec(q, it.OrderID, it.ProductID, it.Quantity, it.UnitPrice, it.StockReservationID, it.CreatedAt, it.UpdatedAt).Error
 }
 
 // ListByOrderID 按 order_id 列出 items。

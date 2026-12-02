@@ -36,6 +36,9 @@ export const AuthStore = {
   getToken(): string {
     return state.token;
   },
+  getRefreshToken(): string {
+    return state.refreshToken;
+  },
   getUserId(): string {
     return state.userId;
   },

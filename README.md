@@ -14,7 +14,7 @@
 ```
 share-shop/
 ├── README.md                       # 本文件
-├── mise.toml                       # 工具链（go 1.26.4, node 22）
+├── mise.toml                       # 工具链（go 1.25.0, node 22）
 ├── docs/                           # 详细文档
 ├── deploy/                         # docker-compose + k8s 资源
 ├── backend/                        # Go monorepo
@@ -33,7 +33,7 @@ share-shop/
 
 | 层 | 技术 |
 | --- | --- |
-| 后端语言 | Go 1.26.4 |
+| 后端语言 | Go 1.25.0 |
 | 后端框架 | [Kratos v2](https://github.com/go-kratos/kratos) |
 | 微服务通信 | gRPC + Protocol Buffers |
 | API 网关 | Kratos HTTP 入口 + 路由转发 |
@@ -54,32 +54,31 @@ share-shop/
 
 ```bash
 # 1. 装工具链
-mise install                    # go 1.26.4 + node 22
+mise install                    # go 1.25.0 + node 22
 
 # 2. 启动基础设施
 cd deploy
 docker compose -f docker-compose.yml up -d mysql redis kafka zookeeper
 cd ..
 
-# 3. 启动后端 7 服务（每个开一个终端 / 用 tmux）
-cd backend
-go run ./services/gateway-service/cmd &
-go run ./services/auth-service/cmd &
-go run ./services/user-service/cmd &
-go run ./services/product-service/cmd &
-go run ./services/order-service/cmd &
-go run ./services/share-service/cmd &
-go run ./services/marketing-service/cmd &
+# 3. 启动后端 7 服务（推荐直接使用 Compose，镜像内会携带各服务配置）
+docker compose -f deploy/docker-compose.yml up -d --build
+
+# 如需源码单独调试服务，可从 backend 目录通过环境变量指定配置和端口，例如：
+# cd backend
+# SHARE_SHOP_CONFIG=services/auth-service/configs/config.yaml \
+# HTTP_ADDR=0.0.0.0:8000 GRPC_ADDR=0.0.0.0:9000 \
+# go run ./services/auth-service/cmd
 
 # 4. 启动管理后台
-cd ../frontend/admin
+cd frontend/admin
 mise exec -- npm install
 mise exec -- npm run dev        # http://localhost:5173
 
 # 5. 启动小程序（H5）
 cd ../miniapp
 mise exec -- npm install
-SHARE_SHOP_API_BASE=http://127.0.0.1:8000 mise exec -- npm run dev:h5
+SHARE_SHOP_API_BASE=http://127.0.0.1:8080 mise exec -- npm run dev:h5
 # http://localhost:10086
 ```
 

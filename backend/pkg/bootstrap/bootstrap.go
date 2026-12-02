@@ -8,6 +8,8 @@ package bootstrap
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/go-kratos/kratos/v2"
 	"github.com/go-kratos/kratos/v2/middleware"
@@ -85,7 +87,14 @@ type observabilityConfig struct {
 // 阶段 3 批次 4 引入：order-service 用 product=product-service:9000。
 // dev 环境留空时回退到本进程内的 dev fallback，不阻塞启动。
 type clientsConfig struct {
-	Product string `yaml:"product"`
+	Product       string `yaml:"product"`
+	User          string `yaml:"user"`
+	AuthHTTP      string `yaml:"auth_http"`
+	UserHTTP      string `yaml:"user_http"`
+	ProductHTTP   string `yaml:"product_http"`
+	OrderHTTP     string `yaml:"order_http"`
+	ShareHTTP     string `yaml:"share_http"`
+	MarketingHTTP string `yaml:"marketing_http"`
 }
 
 // paymentConfig 阶段 4-7：order-service 支付回调验签配置。
@@ -143,6 +152,9 @@ type ServiceConfig struct {
 // 仅做 IO + 反序列化，不做任何连接 / 副作用。
 // wire 把它列为 provider，让 7 个服务各自加载自己的 config。
 func LoadServiceConfig(path string) (ServiceConfig, error) {
+	if override := strings.TrimSpace(os.Getenv("SHARE_SHOP_CONFIG")); override != "" {
+		path = override
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return ServiceConfig{}, err
@@ -152,7 +164,60 @@ func LoadServiceConfig(path string) (ServiceConfig, error) {
 	if err := yaml.Unmarshal(raw, &cfg); err != nil {
 		return ServiceConfig{}, err
 	}
+
+	// 服务从仓库根目录启动时，configs/sql 应相对于服务目录解析；
+	// 容器内从 /app 启动时原路径已经存在，保持原值即可。
+	if cfg.Persistence.SQLDir != "" && !filepath.IsAbs(cfg.Persistence.SQLDir) {
+		if _, statErr := os.Stat(cfg.Persistence.SQLDir); statErr != nil {
+			candidate := filepath.Join(filepath.Dir(filepath.Dir(path)), cfg.Persistence.SQLDir)
+			if _, candidateErr := os.Stat(candidate); candidateErr == nil {
+				cfg.Persistence.SQLDir = candidate
+			}
+		}
+	}
+
+	applyEnvOverrides(&cfg)
 	return cfg, nil
+}
+
+// applyEnvOverrides 允许容器和 Kubernetes 通过 Secret/ConfigMap 覆盖 YAML 中的运行参数。
+// 未设置的环境变量不会改变本地开发默认值。
+func applyEnvOverrides(cfg *ServiceConfig) {
+	set := func(key string, dst *string) {
+		if value, ok := os.LookupEnv(key); ok && strings.TrimSpace(value) != "" {
+			*dst = strings.TrimSpace(value)
+		}
+	}
+	set("HTTP_ADDR", &cfg.Server.HTTP.Address)
+	set("GRPC_ADDR", &cfg.Server.GRPC.Address)
+	set("DATABASE_DSN", &cfg.Persistence.DB.DSN)
+	set("REDIS_ADDR", &cfg.Redis.Addr)
+	set("JWT_SECRET", &cfg.JWT.Secret)
+	set("JWT_ISSUER", &cfg.JWT.Issuer)
+	set("JWT_TTL", &cfg.JWT.TTL)
+	set("WX_APP_ID", &cfg.WX.AppID)
+	set("WX_APP_SECRET", &cfg.WX.AppSecret)
+	set("PAYMENT_CALLBACK_SECRET", &cfg.Payment.CallbackSecret)
+	set("SERVICE_ACCOUNT_SECRET", &cfg.ServiceAccount.Secret)
+	set("SERVICE_ACCOUNT_PRINCIPAL", &cfg.ServiceAccount.Principal)
+	set("CRYPTOX_KEY", &cfg.Cryptox.Key)
+	set("PRODUCT_GRPC_ADDR", &cfg.Clients.Product)
+	set("USER_GRPC_ADDR", &cfg.Clients.User)
+	set("AUTH_HTTP_ADDR", &cfg.Clients.AuthHTTP)
+	set("USER_HTTP_ADDR", &cfg.Clients.UserHTTP)
+	set("PRODUCT_HTTP_ADDR", &cfg.Clients.ProductHTTP)
+	set("ORDER_HTTP_ADDR", &cfg.Clients.OrderHTTP)
+	set("SHARE_HTTP_ADDR", &cfg.Clients.ShareHTTP)
+	set("MARKETING_HTTP_ADDR", &cfg.Clients.MarketingHTTP)
+	if value, ok := os.LookupEnv("KAFKA_BROKERS"); ok && strings.TrimSpace(value) != "" {
+		parts := strings.Split(value, ",")
+		cfg.Kafka.Brokers = cfg.Kafka.Brokers[:0]
+		for _, part := range parts {
+			if broker := strings.TrimSpace(part); broker != "" {
+				cfg.Kafka.Brokers = append(cfg.Kafka.Brokers, broker)
+			}
+		}
+	}
 }
 
 // NewGRPCServer 构造 Kratos gRPC server。registerFunc 由各服务通过 wire 注入，

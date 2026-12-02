@@ -13,10 +13,10 @@ brew install mise
 curl https://mise.run | sh
 
 # 仓库根目录的 mise.toml 已固定：
-#   go    = 1.26.4
+#   go    = 1.25.0
 #   node  = 22
 mise install
-mise current            # 验证：go 1.26.4 / node 22
+mise current            # 验证：go 1.25.0 / node 22
 ```
 
 > 工具链变更：项目内 `package.json` 里的 npm scripts 都通过 `mise exec --` 间接调用 node/npm，避免污染全局 PATH。
@@ -41,13 +41,18 @@ mise current            # 验证：go 1.26.4 / node 22
 ```bash
 cd deploy
 docker compose -f docker-compose.yml up -d mysql redis kafka zookeeper
+
+# MySQL 首次创建数据卷时会自动执行 deploy/mysql/init.sql。
+# 已存在旧 mysql_data 卷时，如需重新初始化本地数据（会删除本地数据）：
+# docker compose -f docker-compose.yml down -v
+# docker compose -f docker-compose.yml up -d mysql redis kafka zookeeper
 # 等 10-15s 让 Kafka 集群就绪
 docker compose -f docker-compose.yml ps
 ```
 
 每个服务连接信息（与 `backend/services/*/configs/config.yaml` 一致）：
 
-- MySQL：`127.0.0.1:3306`，user=`share`，password=`share`，db=`share_shop`（root password 留空，docker-compose 里没强求）
+- MySQL：`127.0.0.1:3306`，user=`root`，password=`password`，db=`share_shop`
 - Redis：`127.0.0.1:6379`
 - Kafka：`127.0.0.1:9092`
 
@@ -55,25 +60,18 @@ docker compose -f docker-compose.yml ps
 
 ## 2. 启动后端
 
-每个微服务独立进程。开发期建议用 tmux / iTerm 拆分窗口：
+推荐通过 Compose 启动全部服务，容器内统一监听 HTTP 8000 / gRPC 9000，Compose 映射为下方开发端口：
 
 ```bash
-cd backend
-go mod download
-
-# 7 个服务（每个开一个终端 / tab）
-go run ./services/gateway-service/cmd &
-go run ./services/auth-service/cmd &
-go run ./services/user-service/cmd &
-go run ./services/product-service/cmd &
-go run ./services/order-service/cmd &
-go run ./services/share-service/cmd &
-go run ./services/marketing-service/cmd &
+# 仓库根目录
+docker compose -f deploy/docker-compose.yml up -d --build
 
 # 验证
 curl -s http://127.0.0.1:8080/healthz   # gateway
 curl -s http://127.0.0.1:8000/healthz   # auth-service
 ```
+
+需要源码调试单个服务时，使用 `SHARE_SHOP_CONFIG`、`HTTP_ADDR`、`GRPC_ADDR` 指定配置和本地端口。
 
 端口表：
 
@@ -87,7 +85,7 @@ curl -s http://127.0.0.1:8000/healthz   # auth-service
 | share-service | 8004 | 9004 |
 | marketing-service | 8005 | 9005 |
 
-> 调整端口：改 `backend/services/<svc>/configs/config.yaml` 的 `server.http.addr` / `server.grpc.addr`，并同步 `deploy/k8s/01-configmap.yaml`。
+> 调整本地映射端口：修改 `deploy/docker-compose.yml`；容器内端口保持 HTTP 8000 / gRPC 9000。
 
 ## 3. 启动前端
 
@@ -98,14 +96,10 @@ cd frontend/admin
 mise exec -- npm install
 mise exec -- npm run dev
 # 浏览器开 http://localhost:5173
-# 默认账号：见 auth-service 的 seed（admin / admin 之类，按你的 seed 调整）
+# 本地初始化账号：admin / password（仅用于开发环境）
 ```
 
-`vite.config.ts` 已配置 `/api/*` proxy 到 `http://127.0.0.1:8080`（gateway）。换地址：
-
-```bash
-VITE_GATEWAY=http://192.168.1.10:8080 mise exec -- npm run dev
-```
+`vite.config.ts` 将所有 `/api/*` 请求代理到统一网关 `http://127.0.0.1:8080`。可通过 `VITE_GATEWAY_API` 覆盖；生产环境也应只暴露统一 gateway。
 
 ### 微信小程序（H5 调试）
 

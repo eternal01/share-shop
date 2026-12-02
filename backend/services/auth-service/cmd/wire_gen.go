@@ -12,10 +12,12 @@ import (
 	"share-shop/pkg/bootstrap"
 	"share-shop/pkg/db"
 	"share-shop/pkg/redis"
+	"share-shop/pkg/svcauth"
 	"share-shop/services/auth-service/internal/biz/usecase"
 	"share-shop/services/auth-service/internal/data/cache"
 	"share-shop/services/auth-service/internal/data/external"
 	"share-shop/services/auth-service/internal/data/persistence"
+	"share-shop/services/auth-service/internal/infrastructure/grpcclient"
 	"share-shop/services/auth-service/internal/server/grpc"
 	"share-shop/services/auth-service/internal/server/http"
 	"time"
@@ -34,7 +36,8 @@ func initializeApp() (*kratos.App, error) {
 	if err != nil {
 		return nil, err
 	}
-	userRepo := persistence.NewUserRepo(servicePersistence)
+	issuer := newSvcAuthIssuer(serviceConfig)
+	userClient := newUserClient(serviceConfig, issuer)
 	authRepo := persistence.NewAuthRepo(servicePersistence)
 	adminRepo := persistence.NewAdminRepo(servicePersistence)
 	params := newJWTConfig(serviceConfig)
@@ -48,7 +51,7 @@ func initializeApp() (*kratos.App, error) {
 	}
 	duration := newCacheTTL(serviceConfig)
 	authCache := cache.NewAuthCache(client, duration)
-	authUseCase := usecase.NewAuthUseCase(userRepo, authRepo, adminRepo, manager, wxClient, authCache)
+	authUseCase := usecase.NewAuthUseCase(userClient, authRepo, adminRepo, manager, wxClient, authCache)
 	authServiceServer := grpc.NewAuthServiceServer(authUseCase)
 	v := grpc.NewRegister(authServiceServer)
 	authServiceHTTPHandler := http.NewHTTPHandler(authUseCase)
@@ -68,6 +71,19 @@ var (
 // wire.go:
 
 // newDBConfig 把 bootstrap.ServiceConfig.Persistence 拆成 db.ServiceConfig。
+func newUserClient(cfg bootstrap.ServiceConfig, issuer *svcauth.Issuer) *grpcclient.UserClient {
+	return grpcclient.NewUserClient(cfg.Clients.User, issuer)
+}
+
+func newSvcAuthIssuer(cfg bootstrap.ServiceConfig) *svcauth.Issuer {
+	sa := cfg.ServiceAccount
+	if sa.Secret == "" || sa.Principal == "" {
+		return nil
+	}
+	issuer, _ := svcauth.NewIssuer(sa.Principal, []byte(sa.Secret))
+	return issuer
+}
+
 func newDBConfig(cfg bootstrap.ServiceConfig) db.ServiceConfig {
 	return cfg.Persistence
 }

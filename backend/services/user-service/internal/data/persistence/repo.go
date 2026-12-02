@@ -12,6 +12,7 @@ package persistence
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
 	"gorm.io/gorm"
@@ -37,6 +38,57 @@ type userPO struct {
 }
 
 func (userPO) TableName() string { return "users" }
+
+// FindByOpenID 按微信 OpenID 查找业务用户。
+func (r *UserRepo) FindByOpenID(ctx context.Context, openid string) (*entity.User, error) {
+	openid = strings.TrimSpace(openid)
+	if openid == "" {
+		return nil, nil
+	}
+	var po userPO
+	if err := r.db.WithContext(ctx).Where("openid = ?").Take(&po).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return po.toEntity(), nil
+}
+
+// CreateUserGraph 在单个事务内创建用户、完整分销路径和钱包。
+func (r *UserRepo) CreateUserGraph(ctx context.Context, u *entity.User, parentPath string) error {
+	if u == nil {
+		return gorm.ErrInvalidData
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		po := &userPO{
+			OpenID: u.OpenID, Mobile: r.encryptMobile(u.Mobile), Nickname: u.Nickname,
+			ParentID: u.ParentID, Level: u.Level, ReferralCode: u.ReferralCode,
+			Status: u.Status, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt,
+		}
+		if err := tx.Create(po).Error; err != nil {
+			return err
+		}
+		u.ID = po.ID
+		if parentPath == "" && u.ParentID > 0 {
+			parentPath = strconv.FormatInt(u.ParentID, 10)
+		}
+		path := strconv.FormatInt(u.ID, 10)
+		if parentPath != "" {
+			path = parentPath + "/" + path
+		}
+		if err := tx.Exec(
+			"INSERT INTO user_distributions (user_id, referrer_id, level, path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+			u.ID, u.ParentID, u.Level, path, u.CreatedAt, u.UpdatedAt,
+		).Error; err != nil {
+			return err
+		}
+		return tx.Exec(
+			"INSERT IGNORE INTO user_wallets (user_id, points, balance, currency, created_at, updated_at) VALUES (?, 0, 0, 'CNY', ?, ?)",
+			u.ID, u.CreatedAt, u.UpdatedAt,
+		).Error
+	})
+}
 
 func (p *userPO) toEntity() *entity.User {
 	return &entity.User{
@@ -76,14 +128,22 @@ func (r *UserRepo) Create(ctx context.Context, u *entity.User) error {
 	if u == nil {
 		return nil
 	}
-	q, ok := r.queries["user.create"]
-	if !ok {
-		return nil
+	po := &userPO{
+		OpenID:       u.OpenID,
+		Mobile:       r.encryptMobile(u.Mobile),
+		Nickname:     u.Nickname,
+		ParentID:     u.ParentID,
+		Level:        u.Level,
+		ReferralCode: u.ReferralCode,
+		Status:       u.Status,
+		CreatedAt:    u.CreatedAt,
+		UpdatedAt:    u.UpdatedAt,
 	}
-	mobile := r.encryptMobile(u.Mobile)
-	return r.db.WithContext(ctx).Exec(q,
-		u.OpenID, mobile, u.Nickname, u.ParentID, u.Level, u.ReferralCode, u.Status, u.CreatedAt, u.UpdatedAt,
-	).Error
+	if err := r.db.WithContext(ctx).Create(po).Error; err != nil {
+		return err
+	}
+	u.ID = po.ID
+	return nil
 }
 
 // Update 更新用户。

@@ -9,6 +9,7 @@ import { AuthStore } from '@/stores/auth';
 import PriceTag from '@/components/PriceTag';
 
 export default function ProductDetail() {
+  const pendingOrderKey = React.useRef('');
   const [product, setProduct] = React.useState<Product | null>(null);
   const [qty, setQty] = React.useState(1);
   const [busy, setBusy] = React.useState(false);
@@ -37,13 +38,17 @@ export default function ProductDetail() {
     try {
       const unitPrice = product.price ?? '0';
       const total = String(Number(unitPrice) * qty);
+      if (!pendingOrderKey.current) {
+        pendingOrderKey.current = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      }
       const order = await orderService.create({
         userId: AuthStore.getUserId(),
         items: [{ productId: product.id, quantity: qty, unitPrice }],
         totalAmount: total,
         payAmount: total,
         shareToken,
-      });
+      }, pendingOrderKey.current);
+      pendingOrderKey.current = '';
       Taro.showToast({ title: '订单已创建', icon: 'success' });
       setTimeout(() => Taro.navigateTo({ url: `/pages/order-detail/index?id=${order.id}` }), 600);
     } catch {

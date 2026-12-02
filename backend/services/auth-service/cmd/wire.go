@@ -13,11 +13,13 @@ import (
 	"share-shop/pkg/bootstrap"
 	"share-shop/pkg/db"
 	pkgredis "share-shop/pkg/redis"
+	"share-shop/pkg/svcauth"
 	"share-shop/services/auth-service/internal/biz/repository"
 	"share-shop/services/auth-service/internal/biz/usecase"
 	"share-shop/services/auth-service/internal/data/cache"
 	"share-shop/services/auth-service/internal/data/external"
 	"share-shop/services/auth-service/internal/data/persistence"
+	grpcclient "share-shop/services/auth-service/internal/infrastructure/grpcclient"
 	grpcsvc "share-shop/services/auth-service/internal/server/grpc"
 	httpx "share-shop/services/auth-service/internal/server/http"
 )
@@ -38,13 +40,15 @@ func initializeApp() (*kratos.App, error) {
 		newCacheTTL,
 		// 缓存 / 仓储（仓储接 *db.ServicePersistence，wire 内部 wire.FieldsOf 拆 DB + Queries）
 		cache.NewAuthCache,
-		persistence.NewUserRepo,
 		persistence.NewAuthRepo,
 		persistence.NewAdminRepo,
-		wire.Bind(new(repository.UserRepository), new(*persistence.UserRepo)),
 		wire.Bind(new(repository.AuthRepository), new(*persistence.AuthRepo)),
 		wire.Bind(new(repository.AdminRepository), new(*persistence.AdminRepo)),
-		// usecase（6 个参数）
+		// auth 登录时向 user-service 确保业务用户存在，再签发 JWT。
+		newSvcAuthIssuer,
+		newUserClient,
+		wire.Bind(new(usecase.UserProvisioner), new(*grpcclient.UserClient)),
+		// usecase
 		usecase.NewAuthUseCase,
 		// handler
 		grpcsvc.NewAuthServiceServer,
@@ -58,6 +62,19 @@ func initializeApp() (*kratos.App, error) {
 }
 
 // newDBConfig 把 bootstrap.ServiceConfig.Persistence 拆成 db.ServiceConfig。
+func newUserClient(cfg bootstrap.ServiceConfig, issuer *svcauth.Issuer) *grpcclient.UserClient {
+	return grpcclient.NewUserClient(cfg.Clients.User, issuer)
+}
+
+func newSvcAuthIssuer(cfg bootstrap.ServiceConfig) *svcauth.Issuer {
+	sa := cfg.ServiceAccount
+	if sa.Secret == "" || sa.Principal == "" {
+		return nil
+	}
+	issuer, _ := svcauth.NewIssuer(sa.Principal, []byte(sa.Secret))
+	return issuer
+}
+
 func newDBConfig(cfg bootstrap.ServiceConfig) db.ServiceConfig {
 	return cfg.Persistence
 }

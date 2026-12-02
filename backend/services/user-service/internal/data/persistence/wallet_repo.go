@@ -73,7 +73,7 @@ func (r *WalletRepo) EnsureExists(ctx context.Context, userID int64) error {
 	if userID == 0 {
 		return nil
 	}
-	const q = "INSERT INTO user_wallets (user_id, points, balance, currency, created_at, updated_at) VALUES (?, 0, 0, 'CNY', UNIX_TIMESTAMP(), UNIX_TIMESTAMP())"
+	const q = "INSERT IGNORE INTO user_wallets (user_id, points, balance, currency, created_at, updated_at) VALUES (?, 0, 0, 'CNY', UNIX_TIMESTAMP(), UNIX_TIMESTAMP())"
 	return r.db.WithContext(ctx).Exec(q, userID).Error
 }
 
@@ -81,6 +81,45 @@ func (r *WalletRepo) EnsureExists(ctx context.Context, userID int64) error {
 //
 // 阶段 3 批次 3 简化版：单条 UPDATE + WHERE balance + amount >= 0。
 // 如需更强的并发安全可换 SELECT ... FOR UPDATE。
+// ApplyTransaction 原子写入钱包流水并修改余额。
+// (user_id, biz_type, biz_id) 已处理过时直接成功返回，不重复变更余额。
+func (r *WalletRepo) ApplyTransaction(ctx context.Context, userID, amount int64, bizType string, bizID int64, remark string) error {
+	if userID == 0 || amount == 0 || bizType == "" || bizID == 0 {
+		return errors.New("invalid wallet transaction")
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		txType := "credit"
+		if amount < 0 {
+			txType = "debit"
+		}
+		const insert = `INSERT IGNORE INTO wallet_transactions
+			(user_id, amount, type, biz_type, biz_id, currency, remark, created_at)
+			VALUES (?, ?, ?, ?, ?, 'CNY', ?, UNIX_TIMESTAMP())`
+		res := tx.Exec(insert, userID, amount, txType, bizType, bizID, remark)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+
+		query := "UPDATE user_wallets SET balance = balance + ?, updated_at = UNIX_TIMESTAMP() WHERE user_id = ?"
+		args := []interface{}{amount, userID}
+		if amount < 0 {
+			query += " AND balance + ? >= 0"
+			args = append(args, amount)
+		}
+		updated := tx.Exec(query, args...)
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected == 0 {
+			return fmt.Errorf("wallet not found or insufficient balance for user %d", userID)
+		}
+		return nil
+	})
+}
+
 func (r *WalletRepo) IncBalance(ctx context.Context, userID int64, amount int64) error {
 	if userID == 0 {
 		return errors.New("user id is required")

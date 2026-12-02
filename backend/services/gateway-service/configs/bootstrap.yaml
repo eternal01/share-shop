@@ -4,7 +4,14 @@ app:
 server:
   grpc:
     network: tcp
-    address: 0.0.0.0:0
+    address: 0.0.0.0:9000
   http:
     network: tcp
-    address: 0.0.0.0:0
+    address: 0.0.0.0:8000
+clients:
+  auth_http: "http://auth-service:8000"
+  user_http: "http://user-service:8000"
+  product_http: "http://product-service:8000"
+  order_http: "http://order-service:8000"
+  share_http: "http://share-service:8000"
+  marketing_http: "http://marketing-service:8000"

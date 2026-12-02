@@ -8,22 +8,24 @@ package main
 
 import (
 	"context"
-	"github.com/go-kratos/kratos/v2"
+	"errors"
 	"share-shop/pkg/bootstrap"
 	"share-shop/pkg/db"
 	"share-shop/pkg/idempotency"
+	"share-shop/pkg/mq"
 	"share-shop/pkg/svcauth"
 	"share-shop/services/order-service/internal/biz/usecase"
 	"share-shop/services/order-service/internal/data/persistence"
 	"share-shop/services/order-service/internal/infrastructure/grpcclient"
 	"share-shop/services/order-service/internal/infrastructure/mq"
+	"share-shop/services/order-service/internal/infrastructure/outbox"
 	"share-shop/services/order-service/internal/server/grpc"
 	"share-shop/services/order-service/internal/server/http"
 )
 
 // Injectors from wire.go:
 
-func initializeApp() (*kratos.App, error) {
+func initializeApp() (*serviceRuntime, error) {
 	string2 := _wireStringValue
 	serviceConfig, err := bootstrap.LoadServiceConfig(string2)
 	if err != nil {
@@ -51,7 +53,14 @@ func initializeApp() (*kratos.App, error) {
 	if err != nil {
 		return nil, err
 	}
-	return app, nil
+	outboxRepo := persistence.NewOutboxRepo(servicePersistence)
+	producer, err := newOutboxProducer(serviceConfig)
+	if err != nil {
+		return nil, err
+	}
+	dispatcher := outbox.NewDispatcher(outboxRepo, producer)
+	mainServiceRuntime := newServiceRuntime(app, dispatcher)
+	return mainServiceRuntime, nil
 }
 
 var (
@@ -98,15 +107,30 @@ func newOrderEventPublisher(cfg bootstrap.ServiceConfig) usecase.OrderEventPubli
 	return mqinfra.NewOrderEventPublisherFromBrokers(cfg.Kafka.Brokers)
 }
 
+func newOutboxProducer(cfg bootstrap.ServiceConfig) (mq.Producer, error) {
+	return mqinfra.NewKafkaProducer(cfg.Kafka.Brokers)
+}
+
 // newPaymentCallbackConfig 阶段 4-7：从 cfg.Payment 抽 usecase.PaymentCallbackConfig。
 func newPaymentCallbackConfig(cfg bootstrap.ServiceConfig) usecase.PaymentCallbackConfig {
 	return usecase.PaymentCallbackConfig{Secret: cfg.Payment.CallbackSecret}
 }
 
-// productStockAdapter 把 gRPC client 提供的 GetProduct/ReserveStock/ReleaseStock
-// 收敛成 usecase.ProductStockClient 接口（只暴露库存相关两个方法）。
+// productStockAdapter 把 gRPC client 提供的商品查询、库存预占和释放能力
+// 收敛成订单用例需要的接口。
 type productStockAdapter struct {
 	cli grpcclient.ProductClient
+}
+
+func (a productStockAdapter) GetProductPrice(ctx context.Context, productID int64) (int64, error) {
+	reply, err := a.cli.GetProduct(ctx, productID)
+	if err != nil {
+		return 0, err
+	}
+	if reply == nil {
+		return 0, errors.New("product not found")
+	}
+	return reply.GetPrice(), nil
 }
 
 func (a productStockAdapter) ReserveStock(ctx context.Context, productID int64, qty int) error {

@@ -42,7 +42,7 @@ func initializeApp() (*kratos.App, error) {
 	gatewayUseCase := usecase.NewGatewayUseCase(routeRepo, manager, redisRateLimiter, noopForwarder)
 	gatewayServiceServer := grpc.NewGatewayServiceServer(gatewayUseCase)
 	v := grpc.NewRegister(gatewayServiceServer)
-	gatewayServiceHTTPHandler := http.NewHTTPHandler(gatewayUseCase)
+	gatewayServiceHTTPHandler := http.NewHTTPHandler(gatewayUseCase, serviceConfig, manager)
 	v2 := http.NewRegisterRoutes(gatewayServiceHTTPHandler)
 	verifier := bootstrap.NewServiceAccountVerifier(serviceConfig)
 	app, err := bootstrap.NewApp(serviceConfig, servicePersistence, v, v2, verifier)

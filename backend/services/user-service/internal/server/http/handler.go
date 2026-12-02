@@ -80,7 +80,11 @@ func (h *UserServiceHTTPHandler) DeleteUser(ctx context.Context, req *v1.DeleteU
 }
 
 func (h *UserServiceHTTPHandler) ListUsers(ctx context.Context, req *v1.ListUsersRequest) (*v1.ListUsersReply, error) {
-	offset := int(req.GetPage()) * int(req.GetPageSize())
+	page := int(req.GetPage())
+	if page < 1 {
+		page = 1
+	}
+	offset := (page - 1) * int(req.GetPageSize())
 	// 阶段 4-4：keyword 透传 + 用真实 total 替换 len()。
 	users, total, err := h.uc.ListUsersWithFilter(ctx, req.GetKeyword(), offset, int(req.GetPageSize()))
 	if err != nil {

@@ -2,6 +2,8 @@ package usecase
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
 
 	"share-shop/pkg/errs"
@@ -19,6 +21,8 @@ type ProductUseCase interface {
 	// 阶段 3 批次 4 引入：库存预占 / 释放（订单服务跨服务调）
 	ReserveStock(ctx context.Context, productID int64, qty int) (int64, error)
 	ReleaseStock(ctx context.Context, productID int64, qty int) error
+	ReserveStockWithID(ctx context.Context, productID int64, qty int, reservationID string) (stock int64, created bool, err error)
+	ReleaseStockWithID(ctx context.Context, productID int64, qty int, reservationID string) error
 }
 
 type productUseCase struct {
@@ -96,6 +100,35 @@ func (uc *productUseCase) ReserveStock(ctx context.Context, productID int64, qty
 		return 0, errs.InsufficientStock(err.Error())
 	}
 	return newStock, nil
+}
+
+// ReserveStockWithID 以稳定 reservation ID 幂等预占库存。
+func (uc *productUseCase) ReserveStockWithID(ctx context.Context, productID int64, qty int, reservationID string) (int64, bool, error) {
+	reservationID = strings.TrimSpace(reservationID)
+	if productID == 0 || qty <= 0 || reservationID == "" || len(reservationID) > 128 {
+		return 0, false, errs.BadRequest("product id, positive quantity and reservation id (max 128 characters) are required")
+	}
+	stock, created, err := uc.productRepo.ReserveStockWithID(ctx, productID, qty, reservationID)
+	if errors.Is(err, repository.ErrStockReservationConflict) {
+		return 0, false, errs.Conflict(err.Error())
+	}
+	if err != nil {
+		return 0, false, errs.InsufficientStock(err.Error())
+	}
+	return stock, created, nil
+}
+
+// ReleaseStockWithID 以稳定 reservation ID 幂等释放库存。
+func (uc *productUseCase) ReleaseStockWithID(ctx context.Context, productID int64, qty int, reservationID string) error {
+	reservationID = strings.TrimSpace(reservationID)
+	if productID == 0 || qty <= 0 || reservationID == "" || len(reservationID) > 128 {
+		return errs.BadRequest("product id, positive quantity and reservation id (max 128 characters) are required")
+	}
+	if err := uc.productRepo.ReleaseStockWithID(ctx, productID, qty, reservationID); errors.Is(err, repository.ErrStockReservationConflict) {
+		return errs.Conflict(err.Error())
+	} else {
+		return err
+	}
 }
 
 // ReleaseStock 释放库存（取消订单时）。

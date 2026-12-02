@@ -4,10 +4,10 @@ app:
 server:
   grpc:
     network: tcp
-    address: 0.0.0.0:0
+    address: 0.0.0.0:9000
   http:
     network: tcp
-    address: 0.0.0.0:0
+    address: 0.0.0.0:8000
 persistence:
   sql_dir: configs/sql
   db:
@@ -24,6 +24,8 @@ kafka:
   brokers:
     - kafka:9092
   consumer_group: "share-shop-share-service"
+clients:
+  user: "user-service:9000"
 
 # 阶段 4-1：可观测性配置
 observability:

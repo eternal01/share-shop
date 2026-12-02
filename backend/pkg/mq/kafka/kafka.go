@@ -18,6 +18,7 @@ package kafka
 import (
 	"context"
 	"fmt"
+	"log"
 	"time"
 
 	kgo "github.com/segmentio/kafka-go"
@@ -125,11 +126,13 @@ func NewConsumer(brokers []string, opts mq.ConsumerOptions) (mq.Consumer, error)
 		CommitInterval: time.Second,
 		StartOffset:    kgo.LastOffset,
 	})
+	ctx, cancel := context.WithCancel(context.Background())
 	c := &Consumer{
 		reader: r,
+		cancel: cancel,
 		done:   make(chan struct{}),
 	}
-	go c.run(opts.Handler)
+	go c.run(ctx, opts.Handler)
 	return c, nil
 }
 
@@ -143,9 +146,7 @@ func (c *Consumer) Start(ctx context.Context) error {
 }
 
 // run 在 goroutine 里跑消费循环；Close 时 cancel 触发退出。
-func (c *Consumer) run(handler mq.Handler) {
-	ctx, cancel := context.WithCancel(context.Background())
-	c.cancel = cancel
+func (c *Consumer) run(ctx context.Context, handler mq.Handler) {
 	go func() {
 		defer close(c.done)
 		for {
@@ -155,7 +156,7 @@ func (c *Consumer) run(handler mq.Handler) {
 					return
 				}
 				// 拉取错误：等一下重试，避免死循环打日志。
-				time.Sleep(500 * time.Millisecond)
+				waitContext(ctx, 500*time.Millisecond)
 				continue
 			}
 			headers := make(map[string]string, len(m.Headers))
@@ -168,16 +169,80 @@ func (c *Consumer) run(handler mq.Handler) {
 				Value:   m.Value,
 				Headers: headers,
 			}
-			if err := handler(ctx, msg); err != nil {
-				// 业务处理失败：不提交 offset，等下次重试。
-				// 阶段 5 引入死信队列时再细分错误码。
-				continue
-			}
-			if err := c.reader.CommitMessages(ctx, m); err != nil && ctx.Err() == nil {
-				time.Sleep(200 * time.Millisecond)
+			committed, _ := processMessageWithRetry(ctx, msg,
+				handler,
+				func() error { return c.reader.CommitMessages(ctx, m) },
+				waitContext,
+			)
+			if !committed {
+				return
 			}
 		}
 	}()
+}
+
+// processMessageWithRetry 不允许越过未处理/未提交的消息继续提交更高 offset。
+// handler 成功后若 commit 暂时失败，只重试 commit，不重复运行业务副作用。
+func processMessageWithRetry(
+	ctx context.Context,
+	msg mq.Message,
+	handler mq.Handler,
+	commit func() error,
+	wait func(context.Context, time.Duration) bool,
+) (bool, error) {
+	delay := 100 * time.Millisecond
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if err := handler(ctx, msg); err != nil {
+			log.Printf("[kafka-consumer] handler failed topic=%s attempt=%d: %v", msg.Topic, attempt, err)
+			if !wait(ctx, delay) {
+				return false, ctx.Err()
+			}
+			delay = nextRetryDelay(delay)
+			continue
+		}
+		break
+	}
+
+	delay = 100 * time.Millisecond
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if err := commit(); err == nil {
+			return true, nil
+		} else {
+			log.Printf("[kafka-consumer] offset commit failed topic=%s attempt=%d: %v", msg.Topic, attempt, err)
+		}
+		if !wait(ctx, delay) {
+			return false, ctx.Err()
+		}
+		delay = nextRetryDelay(delay)
+	}
+}
+
+func nextRetryDelay(delay time.Duration) time.Duration {
+	if delay >= 5*time.Second {
+		return 5 * time.Second
+	}
+	delay *= 2
+	if delay > 5*time.Second {
+		return 5 * time.Second
+	}
+	return delay
+}
+
+func waitContext(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 // Close 取消消费循环并关闭 reader。

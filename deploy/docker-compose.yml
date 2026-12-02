@@ -30,6 +30,7 @@ services:
       retries: 20
     volumes:
       - mysql_data:/var/lib/mysql
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/001-share-shop.sql:ro
 
   redis:
     image: redis:7-alpine
@@ -71,6 +72,7 @@ services:
       mysql: { condition: service_healthy }
       redis: { condition: service_healthy }
       kafka:  { condition: service_started }
+      user-service: { condition: service_started }
 
   user-service:
     build: { context: .., dockerfile: deploy/Dockerfile, args: { SERVICE: user-service } }

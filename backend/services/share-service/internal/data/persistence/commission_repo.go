@@ -113,3 +113,40 @@ func (r *CommissionRepo) CreateLog(ctx context.Context, l *entity.CommissionLog)
 		l.OrderID, l.BeneficiaryUserID, l.Level, l.Amount, l.Currency, l.Status, l.CreatedAt, l.UpdatedAt,
 	).Error
 }
+
+func (r *CommissionRepo) ListSettledByOrder(ctx context.Context, orderID int64) ([]*entity.CommissionLog, error) {
+	const query = `SELECT id, order_id, beneficiary_user_id, level, amount, currency, status, created_at, updated_at, deleted_at
+		FROM commission_logs WHERE order_id = ? AND status = 'settled' AND deleted_at = 0 ORDER BY level ASC`
+	var rows []commissionLogPO
+	if err := r.db.WithContext(ctx).Raw(query, orderID).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]*entity.CommissionLog, 0, len(rows))
+	for i := range rows {
+		out = append(out, rows[i].toEntity())
+	}
+	return out, nil
+}
+
+func (r *CommissionRepo) MarkReversed(ctx context.Context, id int64) error {
+	return r.db.WithContext(ctx).Exec(
+		"UPDATE commission_logs SET status = 'reversed', updated_at = UNIX_TIMESTAMP() WHERE id = ? AND status = 'settled'",
+		id,
+	).Error
+}
+
+func (r *CommissionRepo) IsEventProcessed(ctx context.Context, consumerName, eventID string) (bool, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Raw(
+		"SELECT COUNT(1) FROM processed_events WHERE consumer_name = ? AND event_id = ?",
+		consumerName, eventID,
+	).Scan(&count).Error
+	return count > 0, err
+}
+
+func (r *CommissionRepo) MarkEventProcessed(ctx context.Context, consumerName, eventID string) error {
+	return r.db.WithContext(ctx).Exec(
+		"INSERT IGNORE INTO processed_events (consumer_name, event_id, processed_at) VALUES (?, ?, UNIX_TIMESTAMP())",
+		consumerName, eventID,
+	).Error
+}

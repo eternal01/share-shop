@@ -189,9 +189,9 @@ DDD 概念对应：
 
 ## 订单与事件驱动
 
-- `order-service` 负责订单状态机，并发布订单生命周期事件
-- `share-service` 订阅订单支付/完成事件进行返佣计算
-- `marketing-service` 订阅订单事件更新热门推荐权重
+- `order-service` 负责订单状态机；支付、完成、取消状态变更与 `event_outbox` 写入处于同一数据库事务。dispatcher 通过 MySQL 行锁抢占，租约过期后可恢复；失败最多重试 8 次后进入 `dead` 状态，需要运维检查并人工处置。
+- `share-service` 按事件 ID 记录 `processed_events`；钱包业务键和分佣日志唯一约束共同保护跨服务调用重试。
+- `marketing-service` 通过 `processed_events` 幂等消费支付事件并更新热门推荐权重
 
 ## 部署架构
 

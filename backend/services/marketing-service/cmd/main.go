@@ -16,6 +16,7 @@ func main() {
 		panic(err)
 	}
 	defer app.Stop()
+	app.StartWorkers(ctx)
 
 	if err := app.Run(); err != nil {
 		panic(err)

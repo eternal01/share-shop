@@ -9,7 +9,7 @@
 import Taro from '@tarojs/taro';
 import { AuthStore } from '@/stores/auth';
 
-const API_BASE = process.env.SHARE_SHOP_API_BASE ?? 'http://127.0.0.1:8000';
+const API_BASE = process.env.SHARE_SHOP_API_BASE ?? 'http://127.0.0.1:8080';
 
 interface RpcStatus {
   code: number;
@@ -23,6 +23,7 @@ interface RequestOptions {
   data?: unknown;
   params?: Record<string, string | number | undefined>;
   auth?: boolean;
+  headers?: Record<string, string>;
 }
 
 function buildUrl(path: string, params?: Record<string, string | number | undefined>): string {
@@ -36,7 +37,7 @@ function buildUrl(path: string, params?: Record<string, string | number | undefi
 }
 
 export async function request<T>(opts: RequestOptions): Promise<T> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = { ...opts.headers, 'Content-Type': 'application/json' };
   if (opts.auth !== false) {
     const token = AuthStore.getToken();
     if (token) headers.Authorization = `Bearer ${token}`;

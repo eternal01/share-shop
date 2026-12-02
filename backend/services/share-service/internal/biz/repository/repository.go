@@ -14,4 +14,8 @@ type ShareRepository interface {
 type CommissionRepository interface {
 	GetActiveConfig(ctx context.Context) ([]*entity.CommissionConfig, error)
 	CreateLog(ctx context.Context, log *entity.CommissionLog) error
+	ListSettledByOrder(ctx context.Context, orderID int64) ([]*entity.CommissionLog, error)
+	MarkReversed(ctx context.Context, id int64) error
+	IsEventProcessed(ctx context.Context, consumerName, eventID string) (bool, error)
+	MarkEventProcessed(ctx context.Context, consumerName, eventID string) error
 }

@@ -33,7 +33,7 @@ type AncestorNode struct {
 
 // WalletClient 抽象对 user-service 钱包增减金额的调用。
 type WalletClient interface {
-	IncBalance(ctx context.Context, userID int64, amount int64, bizType, bizID string) error
+	IncBalance(ctx context.Context, userID int64, amount int64, bizType string, bizID int64) error
 }
 
 type ShareUseCase interface {
@@ -41,6 +41,8 @@ type ShareUseCase interface {
 	GetShareRecord(ctx context.Context, token string) (*entity.ShareRecord, error)
 	CalculateCommission(ctx context.Context, orderID, payerUserID, amount int64) error
 	ReverseCommission(ctx context.Context, orderID int64) error
+	ProcessOrderPaid(ctx context.Context, eventID string, orderID, payerUserID, amount int64) error
+	ProcessOrderCancelled(ctx context.Context, eventID string, orderID int64) error
 }
 
 type shareUseCase struct {
@@ -92,6 +94,36 @@ func (uc *shareUseCase) GetShareRecord(ctx context.Context, token string) (*enti
 //  2. 调 user-service 拿 payer 的 1/2/3 级 ancestors
 //  3. 写 commission_log(status=settled, amount=order_amount*ratio)
 //  4. 调 user-service wallet 入账
+func (uc *shareUseCase) ProcessOrderPaid(ctx context.Context, eventID string, orderID, payerUserID, amount int64) error {
+	return uc.processEvent(ctx, eventID, func() error {
+		return uc.CalculateCommission(ctx, orderID, payerUserID, amount)
+	})
+}
+
+func (uc *shareUseCase) ProcessOrderCancelled(ctx context.Context, eventID string, orderID int64) error {
+	return uc.processEvent(ctx, eventID, func() error {
+		return uc.ReverseCommission(ctx, orderID)
+	})
+}
+
+func (uc *shareUseCase) processEvent(ctx context.Context, eventID string, process func() error) error {
+	if eventID == "" {
+		return process()
+	}
+	const consumerName = "share-service"
+	processed, err := uc.commissionRepo.IsEventProcessed(ctx, consumerName, eventID)
+	if err != nil {
+		return err
+	}
+	if processed {
+		return nil
+	}
+	if err := process(); err != nil {
+		return err
+	}
+	return uc.commissionRepo.MarkEventProcessed(ctx, consumerName, eventID)
+}
+
 func (uc *shareUseCase) CalculateCommission(ctx context.Context, orderID, payerUserID, amount int64) error {
 	if orderID == 0 {
 		return errs.BadRequest("order id is required")
@@ -109,7 +141,10 @@ func (uc *shareUseCase) CalculateCommission(ctx context.Context, orderID, payerU
 
 	ancestors := make(map[int]int64)
 	if uc.distClient != nil {
-		list, _ := uc.distClient.GetAncestors(ctx, payerUserID)
+		list, err := uc.distClient.GetAncestors(ctx, payerUserID)
+		if err != nil {
+			return err
+		}
 		for _, a := range list {
 			ancestors[a.Level] = a.UserID
 		}
@@ -134,20 +169,38 @@ func (uc *shareUseCase) CalculateCommission(ctx context.Context, orderID, payerU
 			CreatedAt:         time.Now().Unix(),
 			UpdatedAt:         time.Now().Unix(),
 		}
+		if uc.walletClient != nil {
+			bizType := fmt.Sprintf("commission_earned_l%d", cfg.Level)
+			if err := uc.walletClient.IncBalance(ctx, beneficiary, commission, bizType, orderID); err != nil {
+				return err
+			}
+		}
 		if err := uc.commissionRepo.CreateLog(ctx, l); err != nil {
 			return err
-		}
-		if uc.walletClient != nil {
-			bizID := fmt.Sprintf("commission:%d:%d", orderID, cfg.Level)
-			_ = uc.walletClient.IncBalance(ctx, beneficiary, commission, "commission_earned", bizID)
 		}
 	}
 	return nil
 }
 
-// ReverseCommission 订单取消时把该订单的 settled commission_log 标 reversed。
-//
-// 阶段 5 简化：仅占位；wallet 回退由后续阶段补。
-func (uc *shareUseCase) ReverseCommission(_ context.Context, _ int64) error {
+// ReverseCommission 幂等扣回已结算佣金，再把分佣流水标记为 reversed。
+func (uc *shareUseCase) ReverseCommission(ctx context.Context, orderID int64) error {
+	if orderID == 0 {
+		return errs.BadRequest("order id is required")
+	}
+	logs, err := uc.commissionRepo.ListSettledByOrder(ctx, orderID)
+	if err != nil {
+		return err
+	}
+	for _, log := range logs {
+		if uc.walletClient != nil {
+			bizType := fmt.Sprintf("commission_reversed_l%d", log.Level)
+			if err := uc.walletClient.IncBalance(ctx, log.BeneficiaryUserID, -log.Amount, bizType, orderID); err != nil {
+				return err
+			}
+		}
+		if err := uc.commissionRepo.MarkReversed(ctx, log.ID); err != nil {
+			return err
+		}
+	}
 	return nil
 }

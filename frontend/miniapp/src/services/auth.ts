@@ -24,7 +24,7 @@ export const authService = {
 
   /** 刷新 token。 */
   async refresh(): Promise<AuthReply> {
-    const refreshToken = AuthStore.getToken();
+    const refreshToken = AuthStore.getRefreshToken();
     const data = await request<AuthReply>({
       url: '/api/v1/auth/refresh',
       method: 'POST',

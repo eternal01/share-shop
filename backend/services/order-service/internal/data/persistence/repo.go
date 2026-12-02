@@ -7,27 +7,35 @@ package persistence
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
 
 	"share-shop/pkg/db"
+	pkgmq "share-shop/pkg/mq"
 	"share-shop/services/order-service/internal/biz/entity"
+	"share-shop/services/order-service/internal/biz/repository"
 )
 
 // orderPO 描述 orders 表。
 type orderPO struct {
-	ID             int64  `gorm:"column:id;primaryKey;autoIncrement"`
-	UserID         int64  `gorm:"column:user_id;index"`
-	Status         string `gorm:"column:status;size:16;default:created"`
-	TotalAmount    int64  `gorm:"column:total_amount"`
-	PayAmount      int64  `gorm:"column:pay_amount"`
-	ShareToken     string `gorm:"column:share_token;size:64;index"`
-	PaymentMethod  string `gorm:"column:payment_method;size:32"`
-	EventPublished bool   `gorm:"column:event_published;default:false"`
-	CreatedAt      int64  `gorm:"column:created_at;autoCreateTime"`
-	UpdatedAt      int64  `gorm:"column:updated_at;autoUpdateTime"`
-	DeletedAt      int64  `gorm:"column:deleted_at;default:0"`
+	ID             int64          `gorm:"column:id;primaryKey;autoIncrement"`
+	UserID         int64          `gorm:"column:user_id;index;uniqueIndex:uk_order_idempotency,priority:1"`
+	IdempotencyKey sql.NullString `gorm:"column:idempotency_key;uniqueIndex:uk_order_idempotency,priority:2"`
+	RequestHash    string         `gorm:"column:request_hash"`
+	ReservationID  string         `gorm:"column:reservation_id"`
+	Status         string         `gorm:"column:status;size:16;default:created"`
+	TotalAmount    int64          `gorm:"column:total_amount"`
+	PayAmount      int64          `gorm:"column:pay_amount"`
+	ShareToken     string         `gorm:"column:share_token;size:64;index"`
+	PaymentMethod  string         `gorm:"column:payment_method;size:32"`
+	EventPublished bool           `gorm:"column:event_published;default:false"`
+	CreatedAt      int64          `gorm:"column:created_at;autoCreateTime"`
+	UpdatedAt      int64          `gorm:"column:updated_at;autoUpdateTime"`
+	DeletedAt      int64          `gorm:"column:deleted_at;default:0"`
 }
 
 func (orderPO) TableName() string { return "orders" }
@@ -36,6 +44,9 @@ func (p *orderPO) toEntity() *entity.Order {
 	return &entity.Order{
 		ID:             p.ID,
 		UserID:         p.UserID,
+		IdempotencyKey: p.IdempotencyKey.String,
+		RequestHash:    p.RequestHash,
+		ReservationID:  p.ReservationID,
 		Status:         p.Status,
 		TotalAmount:    p.TotalAmount,
 		PayAmount:      p.PayAmount,
@@ -71,24 +82,143 @@ func (r *OrderRepo) Create(ctx context.Context, o *entity.Order) (int64, error) 
 	if o.Status == "" {
 		o.Status = "created"
 	}
-	q, ok := r.queries["order.create"]
-	if !ok {
-		return 0, nil
+	po := &orderPO{
+		UserID:         o.UserID,
+		IdempotencyKey: nullableString(o.IdempotencyKey),
+		RequestHash:    o.RequestHash,
+		ReservationID:  o.ReservationID,
+		Status:         o.Status,
+		TotalAmount:    o.TotalAmount,
+		PayAmount:      o.PayAmount,
+		ShareToken:     o.ShareToken,
+		PaymentMethod:  o.PaymentMethod,
+		EventPublished: o.EventPublished,
+		CreatedAt:      o.CreatedAt,
+		UpdatedAt:      o.UpdatedAt,
 	}
-	res := r.db.WithContext(ctx).Exec(q,
-		o.UserID, o.Status, o.TotalAmount, o.PayAmount, o.ShareToken, o.PaymentMethod, o.EventPublished, o.CreatedAt, o.UpdatedAt,
-	)
-	if res.Error != nil {
-		return 0, res.Error
+	if err := r.db.WithContext(ctx).Create(po).Error; err != nil {
+		return 0, err
 	}
-	id := res.RowsAffected
-	_ = id
-	// MySQL 不支持 RETURNING；走"取最后插入 ID"作为兜底。
-	lastID := int64(0)
-	if r.db.Dialector.Name() == "mysql" {
-		lastID = res.RowsAffected // 占位；真实 ID 由调用方用 LastInsertId 单独取
+	o.ID = po.ID
+	return po.ID, nil
+}
+
+// CreateWithItems 在同一事务中写入订单和全部明细，并回填订单及明细 ID。
+func (r *OrderRepo) CreateWithItems(ctx context.Context, o *entity.Order, items []*entity.OrderItem) error {
+	if o == nil {
+		return nil
 	}
-	return lastID, nil
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		po := &orderPO{
+			UserID:         o.UserID,
+			IdempotencyKey: nullableString(o.IdempotencyKey),
+			RequestHash:    o.RequestHash,
+			ReservationID:  o.ReservationID,
+			Status:         o.Status,
+			TotalAmount:    o.TotalAmount,
+			PayAmount:      o.PayAmount,
+			ShareToken:     o.ShareToken,
+			PaymentMethod:  o.PaymentMethod,
+			EventPublished: o.EventPublished,
+			CreatedAt:      o.CreatedAt,
+			UpdatedAt:      o.UpdatedAt,
+		}
+		if err := tx.Create(po).Error; err != nil {
+			return err
+		}
+		o.ID = po.ID
+		for _, item := range items {
+			item.OrderID = po.ID
+			if item.CreatedAt == 0 {
+				item.CreatedAt = o.CreatedAt
+			}
+			item.UpdatedAt = o.UpdatedAt
+			itemPO := &orderItemPO{
+				OrderID:            item.OrderID,
+				ProductID:          item.ProductID,
+				Quantity:           item.Quantity,
+				UnitPrice:          item.UnitPrice,
+				StockReservationID: item.StockReservationID,
+				CreatedAt:          item.CreatedAt,
+				UpdatedAt:          item.UpdatedAt,
+			}
+			if err := tx.Create(itemPO).Error; err != nil {
+				return err
+			}
+			item.ID = itemPO.ID
+		}
+		return nil
+	})
+}
+
+func nullableString(value string) sql.NullString {
+	if value == "" {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: value, Valid: true}
+}
+
+// FindByIdempotencyKey 获取已完成的订单幂等结果。
+func (r *OrderRepo) FindByIdempotencyKey(ctx context.Context, userID int64, key string) (*entity.Order, error) {
+	if userID == 0 || key == "" {
+		return nil, nil
+	}
+	var po orderPO
+	err := r.db.WithContext(ctx).Where("user_id = ? AND idempotency_key = ?", userID, key).Take(&po).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return po.toEntity(), nil
+}
+
+// CreateWithItemsIdempotent 对唯一冲突进行重读；同一请求返回原订单，不同请求拒绝复用 key。
+func (r *OrderRepo) CreateWithItemsIdempotent(ctx context.Context, o *entity.Order, items []*entity.OrderItem) (bool, error) {
+	if err := r.CreateWithItems(ctx, o, items); err == nil {
+		return true, nil
+	} else {
+		if o == nil || o.IdempotencyKey == "" {
+			return false, err
+		}
+		existing, lookupErr := r.FindByIdempotencyKey(ctx, o.UserID, o.IdempotencyKey)
+		if lookupErr != nil {
+			return false, lookupErr
+		}
+		if existing == nil {
+			return false, err
+		}
+		if existing.RequestHash != o.RequestHash {
+			return false, repository.ErrIdempotencyConflict
+		}
+		*o = *existing
+		return false, nil
+	}
+}
+
+// TransitionWithOutbox 原子更新订单状态并写入待发布事件。
+func (r *OrderRepo) TransitionWithOutbox(ctx context.Context, orderID int64, expectedStatus, nextStatus string, msg pkgmq.Message) error {
+	headers, err := json.Marshal(msg.Headers)
+	if err != nil {
+		return err
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		updated := tx.Exec(
+			"UPDATE orders SET status = ?, updated_at = UNIX_TIMESTAMP() WHERE id = ? AND status = ?",
+			nextStatus, orderID, expectedStatus,
+		)
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected != 1 {
+			return errors.New("order status changed concurrently")
+		}
+		const insert = `INSERT INTO event_outbox
+			(aggregate_type, aggregate_id, event_id, topic, message_key, payload, headers, status, attempts, next_attempt_at, created_at, updated_at)
+			VALUES ('order', ?, ?, ?, ?, ?, ?, 'pending', 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP(), UNIX_TIMESTAMP())`
+		return tx.Exec(insert, orderID, string(msg.Key), msg.Topic, msg.Key, msg.Value, headers).Error
+	})
 }
 
 // GetByID 按 id 查 order。

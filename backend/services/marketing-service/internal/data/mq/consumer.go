@@ -45,10 +45,7 @@ func (c *MarketingConsumer) Start(ctx context.Context) error {
 			log.Printf("[marketing-consumer] decode order.paid: %v", err)
 			return err
 		}
-		// events.OrderPaidPayload 不带 productID（事件 schema 设计阶段），
-		// 阶段 5 简化：传 0，OnOrderPaid 走 errs.BadRequest 路径不写库。
-		// 阶段 6 事件 schema 加 productID 列表后生效。
-		return c.uc.OnOrderPaid(ctx, p, 0)
+		return c.uc.OnOrderPaid(ctx, env.EventID, p)
 	}
 	cons, err := kafkamq.NewConsumer(c.brokers, mq.ConsumerOptions{
 		GroupID: c.groupID,

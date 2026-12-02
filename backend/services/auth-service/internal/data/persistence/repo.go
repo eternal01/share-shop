@@ -103,17 +103,26 @@ func (r *UserRepo) Save(ctx context.Context, u *entity.User) error {
 	if u == nil {
 		return nil
 	}
-	q, ok := r.queries["user.insert"]
-	if !ok {
-		return nil
-	}
 	now := u.UpdatedAt
 	if now == 0 {
 		now = u.CreatedAt
 	}
-	return r.db.WithContext(ctx).Exec(q,
-		u.OpenID, u.Mobile, u.Nickname, u.ParentID, u.Level, u.ReferralCode, u.Status, u.CreatedAt, now,
-	).Error
+	po := &userPO{
+		OpenID:       u.OpenID,
+		Mobile:       u.Mobile,
+		Nickname:     u.Nickname,
+		ParentID:     u.ParentID,
+		Level:        u.Level,
+		ReferralCode: u.ReferralCode,
+		Status:       u.Status,
+		CreatedAt:    u.CreatedAt,
+		UpdatedAt:    now,
+	}
+	if err := r.db.WithContext(ctx).Create(po).Error; err != nil {
+		return err
+	}
+	u.ID = po.ID
+	return nil
 }
 
 // authTokenPO 描述 auth_tokens 表。

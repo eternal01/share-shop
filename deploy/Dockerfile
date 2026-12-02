@@ -12,7 +12,7 @@
 # 阶段 4-3：把 7 个服务统一用一个 Dockerfile，靠 --build-arg SERVICE 切换。
 
 # ---------- builder ----------
-FROM golang:1.26.4-alpine AS builder
+FROM golang:1.25.0-alpine AS builder
 
 ARG SERVICE
 ENV SERVICE=${SERVICE}
@@ -45,9 +45,11 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 
 # ---------- runtime ----------
 FROM alpine:3.20 AS runtime
+ARG SERVICE
 RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /app
 COPY --from=builder /out/app /app/app
+COPY backend/services/${SERVICE}/configs /app/configs
 
 # 阶段 4-2：暴露 HTTP（healthz / readyz / metrics 在 HTTP 端口）
 EXPOSE 8000 9000

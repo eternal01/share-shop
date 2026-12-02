@@ -10,8 +10,13 @@ export const orderService = {
   get(id: string) {
     return request<Order>({ url: `/api/v1/orders/${id}` });
   },
-  create(body: CreateOrderRequest) {
-    return request<Order>({ url: '/api/v1/orders', method: 'POST', data: body });
+  create(body: CreateOrderRequest, idempotencyKey: string) {
+    return request<Order>({
+      url: '/api/v1/orders',
+      method: 'POST',
+      data: body,
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
   },
   cancel(id: string) {
     return request<Order>({ url: `/api/v1/orders/${id}/cancel`, method: 'POST', data: {} });

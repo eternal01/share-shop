@@ -2,9 +2,12 @@ package repository
 
 import (
 	"context"
+	"errors"
 
 	"share-shop/services/order-service/internal/biz/entity"
 )
+
+var ErrIdempotencyConflict = errors.New("order idempotency key reused with different request")
 
 type OrderRepository interface {
 	Create(ctx context.Context, order *entity.Order) (int64, error)

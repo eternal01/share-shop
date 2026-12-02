@@ -24,10 +24,11 @@ import (
 // ---- mocks ----
 
 type mockUserRepo struct {
-	mu     sync.Mutex
-	byOpen map[string]*entity.User
-	byID   map[int64]*entity.User
-	nextID int64
+	mu        sync.Mutex
+	byOpen    map[string]*entity.User
+	byID      map[int64]*entity.User
+	nextID    int64
+	ensureErr error
 }
 
 func newMockUserRepo() *mockUserRepo {
@@ -43,6 +44,20 @@ func (r *mockUserRepo) FindByID(ctx context.Context, id int64) (*entity.User, er
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.byID[id], nil
+}
+func (r *mockUserRepo) EnsureUserByOpenID(ctx context.Context, openid string) (*entity.User, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ensureErr != nil {
+		return nil, r.ensureErr
+	}
+	if user := r.byOpen[openid]; user != nil {
+		return user, nil
+	}
+	user := &entity.User{OpenID: openid, Status: "active", ID: r.nextID}
+	r.nextID++
+	r.byOpen[openid], r.byID[user.ID] = user, user
+	return user, nil
 }
 func (r *mockUserRepo) Save(ctx context.Context, u *entity.User) error {
 	r.mu.Lock()
@@ -141,6 +156,17 @@ func TestWXLogin_ExistingUser_ReusesID(t *testing.T) {
 	}
 	if tok.UserID != 99 {
 		t.Errorf("expected userID=99, got %d", tok.UserID)
+	}
+}
+
+func TestWXLogin_UserProvisioningFailureDoesNotIssueToken(t *testing.T) {
+	uc, users, authRepo, _ := newWiredAuthUC()
+	users.ensureErr = errors.New("user-service unavailable")
+	if _, err := uc.WXLogin(context.Background(), "openid-failure"); err == nil {
+		t.Fatal("expected provisioning error")
+	}
+	if len(authRepo.tokens) != 0 {
+		t.Fatalf("token persisted despite provisioning failure: %+v", authRepo.tokens)
 	}
 }
 

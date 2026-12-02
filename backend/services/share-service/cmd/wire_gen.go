@@ -7,10 +7,11 @@
 package main
 
 import (
-	"github.com/go-kratos/kratos/v2"
 	"share-shop/pkg/bootstrap"
 	"share-shop/pkg/db"
+	"share-shop/pkg/svcauth"
 	"share-shop/services/share-service/internal/biz/usecase"
+	"share-shop/services/share-service/internal/data/mq"
 	"share-shop/services/share-service/internal/data/persistence"
 	"share-shop/services/share-service/internal/infrastructure/grpcclient"
 	"share-shop/services/share-service/internal/server/grpc"
@@ -19,7 +20,7 @@ import (
 
 // Injectors from wire.go:
 
-func initializeApp() (*kratos.App, error) {
+func initializeApp() (*serviceRuntime, error) {
 	string2 := _wireStringValue
 	serviceConfig, err := bootstrap.LoadServiceConfig(string2)
 	if err != nil {
@@ -32,7 +33,8 @@ func initializeApp() (*kratos.App, error) {
 	}
 	shareRepo := persistence.NewShareRepo(servicePersistence)
 	commissionRepo := persistence.NewCommissionRepo(servicePersistence)
-	userClient := grpcclient.NewUserClient(string2)
+	issuer := newSvcAuthIssuer(serviceConfig)
+	userClient := newUserClient(serviceConfig, issuer)
 	shareUseCase := usecase.NewShareUseCase(shareRepo, commissionRepo, userClient, userClient)
 	shareServiceServer := grpc.NewShareServiceServer(shareUseCase)
 	v := grpc.NewRegister(shareServiceServer)
@@ -43,7 +45,9 @@ func initializeApp() (*kratos.App, error) {
 	if err != nil {
 		return nil, err
 	}
-	return app, nil
+	shareConsumer := newShareConsumer(serviceConfig, shareUseCase)
+	mainServiceRuntime := newServiceRuntime(app, shareConsumer)
+	return mainServiceRuntime, nil
 }
 
 var (
@@ -55,4 +59,21 @@ var (
 // newDBConfig 把 bootstrap.ServiceConfig.Persistence 拆成 db.ServiceConfig。
 func newDBConfig(cfg bootstrap.ServiceConfig) db.ServiceConfig {
 	return cfg.Persistence
+}
+
+func newShareConsumer(cfg bootstrap.ServiceConfig, uc usecase.ShareUseCase) *mq.ShareConsumer {
+	return mq.NewShareConsumer(cfg.Kafka.Brokers, cfg.Kafka.ConsumerGroup, uc)
+}
+
+func newUserClient(cfg bootstrap.ServiceConfig, issuer *svcauth.Issuer) *grpcclient.UserClient {
+	return grpcclient.NewUserClient(cfg.Clients.User, issuer)
+}
+
+func newSvcAuthIssuer(cfg bootstrap.ServiceConfig) *svcauth.Issuer {
+	sa := cfg.ServiceAccount
+	if sa.Secret == "" || sa.Principal == "" {
+		return nil
+	}
+	issuer, _ := svcauth.NewIssuer(sa.Principal, []byte(sa.Secret))
+	return issuer
 }

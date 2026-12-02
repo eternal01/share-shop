@@ -61,13 +61,20 @@ func (r *ShareRepo) CreateShareRecord(ctx context.Context, rec *entity.ShareReco
 		rec.CreatedAt = time.Now().Unix()
 	}
 	rec.UpdatedAt = time.Now().Unix()
-	q, ok := r.queries["share_record.create"]
-	if !ok {
-		return nil
+	po := &shareRecordPO{
+		ShareUserID: rec.ShareUserID,
+		ProductID:   rec.ProductID,
+		ShareToken:  rec.ShareToken,
+		Channel:     rec.Channel,
+		ExpiresAt:   rec.ExpiresAt,
+		CreatedAt:   rec.CreatedAt,
+		UpdatedAt:   rec.UpdatedAt,
 	}
-	return r.db.WithContext(ctx).Exec(q,
-		rec.ShareUserID, rec.ProductID, rec.ShareToken, rec.Channel, rec.ExpiresAt, rec.CreatedAt, rec.UpdatedAt,
-	).Error
+	if err := r.db.WithContext(ctx).Create(po).Error; err != nil {
+		return err
+	}
+	rec.ID = po.ID
+	return nil
 }
 
 func (r *ShareRepo) GetByToken(ctx context.Context, token string) (*entity.ShareRecord, error) {

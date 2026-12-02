@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"share-shop/pkg/events"
+	"share-shop/pkg/mq"
 	"share-shop/services/order-service/internal/biz/entity"
 	"share-shop/services/order-service/internal/biz/repository"
 )
@@ -73,6 +74,9 @@ func (m *mockOrderRepo) UpdateEventPublished(ctx context.Context, id int64, publ
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.events[id] = published
+	if o, ok := m.orders[id]; ok {
+		o.EventPublished = published
+	}
 	return nil
 }
 
@@ -109,22 +113,68 @@ func (r *mockItemRepo) ListByOrderID(ctx context.Context, orderID int64) ([]*ent
 	defer r.mu.Unlock()
 	out := make([]*entity.OrderItem, 0)
 	for _, it := range r.items[orderID] {
-		out = append(out, it)
+		copy := *it
+		out = append(out, &copy)
 	}
 	return out, nil
 }
 
+type idempotentMockOrderRepo struct {
+	*mockOrderRepo
+	items     *mockItemRepo
+	createErr error
+}
+
+func (r *idempotentMockOrderRepo) FindByIdempotencyKey(_ context.Context, userID int64, key string) (*entity.Order, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, order := range r.orders {
+		if order.UserID == userID && order.IdempotencyKey == key {
+			copy := *order
+			return &copy, nil
+		}
+	}
+	return nil, nil
+}
+
+func (r *idempotentMockOrderRepo) CreateWithItemsIdempotent(ctx context.Context, order *entity.Order, items []*entity.OrderItem) (bool, error) {
+	if r.createErr != nil {
+		return false, r.createErr
+	}
+	if existing, _ := r.FindByIdempotencyKey(ctx, order.UserID, order.IdempotencyKey); existing != nil {
+		if existing.RequestHash != order.RequestHash {
+			return false, repository.ErrIdempotencyConflict
+		}
+		*order = *existing
+		return false, nil
+	}
+	id, err := r.mockOrderRepo.Create(ctx, order)
+	if err != nil {
+		return false, err
+	}
+	for _, item := range items {
+		item.OrderID = id
+		if err := r.items.Create(ctx, item); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 type mockProductCli struct {
-	mu       sync.Mutex
-	reserved []string // "productID:qty"
-	released []string
-	fail     bool
+	mu            sync.Mutex
+	reserved      []string // "productID:qty"
+	released      []string
+	reservations  map[string]string
+	fail          bool
+	failProductID int64
+	releaseFail   bool
 }
 
 func (p *mockProductCli) ReserveStock(ctx context.Context, productID int64, qty int) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.fail {
+	if p.fail || p.failProductID == productID {
 		return errors.New("simulated stock fail")
 	}
 	p.reserved = append(p.reserved, strconv.FormatInt(productID, 10)+":"+strconv.Itoa(qty))
@@ -133,7 +183,77 @@ func (p *mockProductCli) ReserveStock(ctx context.Context, productID int64, qty 
 func (p *mockProductCli) ReleaseStock(ctx context.Context, productID int64, qty int) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.releaseFail {
+		return errors.New("simulated release failure")
+	}
 	p.released = append(p.released, strconv.FormatInt(productID, 10)+":"+strconv.Itoa(qty))
+	return nil
+}
+func (p *mockProductCli) ReserveStockWithID(ctx context.Context, productID int64, qty int, reservationID string) (bool, error) {
+	p.mu.Lock()
+	if p.reservations == nil {
+		p.reservations = make(map[string]string)
+	}
+	state := p.reservations[reservationID]
+	p.mu.Unlock()
+	if state == "reserved" {
+		return false, nil
+	}
+	if state != "" && state != "released" {
+		return false, errors.New("invalid reservation state")
+	}
+	if err := p.ReserveStock(ctx, productID, qty); err != nil {
+		return false, err
+	}
+	p.mu.Lock()
+	p.reservations[reservationID] = "reserved"
+	p.mu.Unlock()
+	return true, nil
+}
+func (p *mockProductCli) ReleaseStockWithID(ctx context.Context, productID int64, qty int, reservationID string) error {
+	p.mu.Lock()
+	state := p.reservations[reservationID]
+	p.mu.Unlock()
+	if state == "released" {
+		return nil
+	}
+	if state != "reserved" {
+		return errors.New("reservation not found")
+	}
+	if err := p.ReleaseStock(ctx, productID, qty); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.reservations[reservationID] = "released"
+	p.mu.Unlock()
+	return nil
+}
+
+type pricingProductCli struct {
+	mockProductCli
+	prices map[int64]int64
+}
+
+func (p *pricingProductCli) GetProductPrice(_ context.Context, productID int64) (int64, error) {
+	price, ok := p.prices[productID]
+	if !ok {
+		return 0, errors.New("product not found")
+	}
+	return price, nil
+}
+
+type outboxOrderRepo struct {
+	*mockOrderRepo
+	messages []mq.Message
+}
+
+func (r *outboxOrderRepo) TransitionWithOutbox(_ context.Context, orderID int64, expectedStatus, nextStatus string, msg mq.Message) error {
+	order := r.orders[orderID]
+	if order == nil || order.Status != expectedStatus {
+		return errors.New("unexpected status")
+	}
+	order.Status = nextStatus
+	r.messages = append(r.messages, msg)
 	return nil
 }
 
@@ -181,6 +301,142 @@ func seedOrder(t *testing.T, repo *mockOrderRepo, id int64, amount int64) {
 		CreatedAt: now, UpdatedAt: now,
 	}
 	repo.statuses[id] = "created"
+}
+
+func TestCreateOrder_RetryAfterCompensatedPersistenceFailure(t *testing.T) {
+	orders := newMockOrderRepo()
+	items := newMockItemRepo()
+	repo := &idempotentMockOrderRepo{mockOrderRepo: orders, items: items, createErr: errors.New("temporary database failure")}
+	product := &mockProductCli{}
+	uc := NewOrderUseCase(repo, items, product, nil, PaymentCallbackConfig{})
+	request := &entity.Order{UserID: 91, IdempotencyKey: "retry-after-persistence-failure"}
+	requestItems := []*entity.OrderItem{{ProductID: 12, Quantity: 1, UnitPrice: 150}}
+	if err := uc.CreateOrder(context.Background(), request, requestItems); err == nil {
+		t.Fatal("expected initial persistence failure")
+	}
+	if len(product.released) != 1 {
+		t.Fatalf("expected compensation release, got %v", product.released)
+	}
+	repo.createErr = nil
+	retry := &entity.Order{UserID: 91, IdempotencyKey: request.IdempotencyKey}
+	retryItems := []*entity.OrderItem{{ProductID: 12, Quantity: 1, UnitPrice: 150}}
+	if err := uc.CreateOrder(context.Background(), retry, retryItems); err != nil {
+		t.Fatalf("retry after compensation failed: %v", err)
+	}
+	if len(product.reserved) != 2 || retry.ID == 0 {
+		t.Fatalf("retry did not create a fresh reservation/order: reserves=%v order=%d", product.reserved, retry.ID)
+	}
+}
+
+func TestCreateOrder_IdempotencyKeyReturnsExistingOrderWithoutReservingAgain(t *testing.T) {
+	base := newMockOrderRepo()
+	itemRepo := newMockItemRepo()
+	product := &mockProductCli{}
+	repo := &idempotentMockOrderRepo{mockOrderRepo: base, items: itemRepo}
+	uc := NewOrderUseCase(repo, itemRepo, product, &recordingPublisher{}, PaymentCallbackConfig{})
+
+	first := &entity.Order{UserID: 15, IdempotencyKey: "checkout-1"}
+	firstItems := []*entity.OrderItem{{ProductID: 7, Quantity: 2, UnitPrice: 500}}
+	if err := uc.CreateOrder(context.Background(), first, firstItems); err != nil {
+		t.Fatal(err)
+	}
+	second := &entity.Order{UserID: 15, IdempotencyKey: "checkout-1"}
+	secondItems := []*entity.OrderItem{{ProductID: 7, Quantity: 2, UnitPrice: 500}}
+	if err := uc.CreateOrder(context.Background(), second, secondItems); err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == 0 || second.ID != first.ID || len(base.orders) != 1 {
+		t.Fatalf("expected same persisted order; first=%d second=%d count=%d", first.ID, second.ID, len(base.orders))
+	}
+	if len(product.reserved) != 1 {
+		t.Fatalf("retry should not reserve stock again; reservations=%v", product.reserved)
+	}
+	if first.ReservationID == "" || second.ReservationID != first.ReservationID || firstItems[0].StockReservationID != secondItems[0].StockReservationID {
+		t.Fatalf("retry changed stable reservation identity: order %q/%q item %q/%q", first.ReservationID, second.ReservationID, firstItems[0].StockReservationID, secondItems[0].StockReservationID)
+	}
+	if secondItems[0].OrderID != first.ID || secondItems[0].UnitPrice != 500 {
+		t.Fatalf("existing order item not restored: %+v", secondItems[0])
+	}
+}
+
+func TestCreateOrder_IdempotencyKeyRejectsDifferentItems(t *testing.T) {
+	base := newMockOrderRepo()
+	itemRepo := newMockItemRepo()
+	product := &mockProductCli{}
+	repo := &idempotentMockOrderRepo{mockOrderRepo: base, items: itemRepo}
+	uc := NewOrderUseCase(repo, itemRepo, product, &recordingPublisher{}, PaymentCallbackConfig{})
+	first := &entity.Order{UserID: 15, IdempotencyKey: "checkout-1"}
+	if err := uc.CreateOrder(context.Background(), first, []*entity.OrderItem{{ProductID: 7, Quantity: 1, UnitPrice: 500}}); err != nil {
+		t.Fatal(err)
+	}
+	second := &entity.Order{UserID: 15, IdempotencyKey: "checkout-1"}
+	if err := uc.CreateOrder(context.Background(), second, []*entity.OrderItem{{ProductID: 8, Quantity: 1, UnitPrice: 500}}); err == nil {
+		t.Fatal("expected conflict for changed request body")
+	}
+	if len(product.reserved) != 1 {
+		t.Fatalf("conflicting retry must not reserve stock; reservations=%v", product.reserved)
+	}
+}
+
+func TestCreateOrder_ReleasesEarlierReservationsWhenLaterItemFails(t *testing.T) {
+	uc, orders, _, product, _ := newWiredUC()
+	product.failProductID = 20
+	order := &entity.Order{UserID: 8}
+	items := []*entity.OrderItem{
+		{ProductID: 10, Quantity: 1, UnitPrice: 1200},
+		{ProductID: 20, Quantity: 2, UnitPrice: 800},
+	}
+	if err := uc.CreateOrder(context.Background(), order, items); err == nil {
+		t.Fatal("expected stock reservation error")
+	}
+	if len(product.reserved) != 1 || product.reserved[0] != "10:1" {
+		t.Fatalf("reserved=%v", product.reserved)
+	}
+	if len(product.released) != 1 || product.released[0] != "10:1" {
+		t.Fatalf("expected first reservation compensation; released=%v", product.released)
+	}
+	if len(orders.orders) != 0 {
+		t.Fatalf("order persisted despite reservation failure: %+v", orders.orders)
+	}
+}
+
+func TestMarkPaid_UsesTransactionalOutboxWhenSupported(t *testing.T) {
+	base := newMockOrderRepo()
+	seedOrder(t, base, 1, 9900)
+	items := newMockItemRepo()
+	items.items[1] = []*entity.OrderItem{{OrderID: 1, ProductID: 10, Quantity: 1, UnitPrice: 9900}}
+	repo := &outboxOrderRepo{mockOrderRepo: base}
+	publisher := &recordingPublisher{}
+	uc := NewOrderUseCase(repo, items, &mockProductCli{}, publisher, PaymentCallbackConfig{})
+
+	if err := uc.MarkPaid(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.messages) != 1 || repo.messages[0].Topic != events.TopicOrderPaid {
+		t.Fatalf("outbox messages=%+v", repo.messages)
+	}
+	if len(publisher.paid) != 0 {
+		t.Fatalf("publisher called directly: %+v", publisher.paid)
+	}
+}
+
+func TestCreateOrder_UsesServerProductPrice(t *testing.T) {
+	or := newMockOrderRepo()
+	ir := newMockItemRepo()
+	pc := &pricingProductCli{prices: map[int64]int64{10: 2500}}
+	uc := NewOrderUseCase(or, ir, pc, &recordingPublisher{}, PaymentCallbackConfig{})
+	order := &entity.Order{UserID: 99, TotalAmount: 1, PayAmount: 1}
+	items := []*entity.OrderItem{{ProductID: 10, Quantity: 2, UnitPrice: 1}}
+
+	if err := uc.CreateOrder(context.Background(), order, items); err != nil {
+		t.Fatal(err)
+	}
+	if order.TotalAmount != 5000 || order.PayAmount != 5000 {
+		t.Fatalf("amounts total=%d pay=%d", order.TotalAmount, order.PayAmount)
+	}
+	if items[0].UnitPrice != 2500 {
+		t.Fatalf("unit price=%d", items[0].UnitPrice)
+	}
 }
 
 func TestMarkPaid_Success_FiresEvent(t *testing.T) {
@@ -358,6 +614,32 @@ func TestPaymentCallback_FailStatus(t *testing.T) {
 	}
 	if len(pub.paid) != 0 {
 		t.Errorf("no event on fail status")
+	}
+}
+
+func TestCancelOrder_ReleaseFailureCanRetryWithoutDoubleReleaseOrEvent(t *testing.T) {
+	uc, orders, _, product, publisher := newWiredUC()
+	order := &entity.Order{UserID: 19}
+	items := []*entity.OrderItem{{ProductID: 31, Quantity: 2, UnitPrice: 300}}
+	if err := uc.CreateOrder(context.Background(), order, items); err != nil {
+		t.Fatal(err)
+	}
+	product.releaseFail = true
+	if err := uc.CancelOrder(context.Background(), order.ID); err == nil {
+		t.Fatal("expected release failure to be surfaced")
+	}
+	if orders.orders[order.ID].Status != "canceled" {
+		t.Fatalf("order status=%q, expected canceled", orders.orders[order.ID].Status)
+	}
+	product.releaseFail = false
+	if err := uc.CancelOrder(context.Background(), order.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(product.released) != 1 {
+		t.Fatalf("expected one successful idempotent release, got %v", product.released)
+	}
+	if len(publisher.canc) != 1 {
+		t.Fatalf("cancellation event published %d times", len(publisher.canc))
 	}
 }
 

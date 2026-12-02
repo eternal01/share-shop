@@ -8,4 +8,4 @@ SELECT id, share_user_id, product_id, share_token, channel, expires_at, created_
 SELECT id, level, ratio, currency_type, status, created_at, updated_at, deleted_at FROM commission_configs WHERE status = "active" ORDER BY level ASC;
 
 -- name: commission_log.create
-INSERT INTO commission_logs (order_id, beneficiary_user_id, level, amount, currency, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+INSERT IGNORE INTO commission_logs (order_id, beneficiary_user_id, level, amount, currency, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
